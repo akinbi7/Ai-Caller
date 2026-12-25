@@ -19,6 +19,15 @@ export interface VadState {
 /** Audio pipeline liveness (sidecar pipe + VAD) */
 export type PipelineStatus = 'listening' | 'reconnecting' | 'offline' | 'stopped'
 
+/** Local speech-to-text (whisper.cpp) availability + resolved paths */
+export interface SttInfo {
+  available: boolean
+  exePath: string
+  modelPath: string
+  language: string
+  reason?: string
+}
+
 export interface Capabilities {
   /** Windows build number, e.g. 26200 for Win11 24H2 */
   osBuild: number
@@ -32,6 +41,8 @@ export interface Capabilities {
   networkOnline: boolean
   /** AudioTap.exe sidecar status */
   sidecar: SidecarInfo
+  /** Local STT (whisper.cpp) status */
+  stt: SttInfo
 }
 
 export type TranscriptSource = 'them' | 'me'

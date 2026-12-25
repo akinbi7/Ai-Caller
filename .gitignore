@@ -14,3 +14,4 @@ sidecar/AudioTap/obj/
 devices.out.txt
 devices.err.txt
 *.wav
+resources/whisper/

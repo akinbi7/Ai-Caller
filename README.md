@@ -15,6 +15,10 @@ hotkey away from gone.
   .NET sidecar (`AudioTap.exe`) that streams 16 kHz mono frames over a named pipe.
 - Runs **voice activity detection locally** (Silero VAD on onnxruntime-node):
   400 ms endpointing, 500 ms pre-roll so sentence onsets aren't clipped.
+- Transcribes **both sides locally** with whisper.cpp (`tiny.en` by default):
+  live transcript lines labelled **Interviewer** / **You**, ~1.5 s per utterance
+  on CPU. **No API keys, no cloud, nothing leaves the machine.** The model is a
+  one-command swap (below).
 - Shows a **live "speaking" indicator** in the overlay — THEM / YOU dots plus a
   listening/reconnecting status tag.
 - Planned (M3+): labelled live transcript, retrieval-augmented answer cards,
@@ -26,7 +30,7 @@ hotkey away from gone.
 |---|---|---|
 | M1 | Shell + stealth overlay (capture-excluded, no taskbar/Alt-Tab, panic hotkey) | ✅ done |
 | M2 | AudioTap sidecar + Silero VAD + live speaking indicator | ✅ done |
-| M3 | STT + transcript + reconnect | planned |
+| M3 | STT + transcript + reconnect (local whisper.cpp, no API keys) | ✅ done |
 | M4 | Ingestion + retrieval + profile card + gap analysis | planned |
 | M5 | Answer engine | planned |
 | M6 | Hotkeys, lifecycle, export, cost meter | planned |
@@ -53,11 +57,33 @@ hotkey away from gone.
 ```bat
 npm install
 pwsh -File scripts\build-sidecar.ps1  :: build AudioTap.exe -> resources\AudioTap\
+pwsh -File scripts\fetch-whisper.ps1  :: whisper.cpp CLI + tiny.en model -> resources\whisper\
 npm run dev                           :: Vite + Electron with hot reload
 ```
 
 The Silero VAD model is committed under `resources\models\`. If it is missing,
-restore it with `pwsh -File scripts\fetch-silero.ps1`.
+restore it with `pwsh -File scripts\fetch-silero.ps1`. Whisper binaries are
+never committed (gitignored) — `fetch-whisper.ps1` downloads them.
+
+### Swapping the Whisper model
+
+No code changes required. Fetch a different model, e.g.:
+
+```bat
+pwsh -File scripts\fetch-whisper.ps1 -Model ggml-small.en.bin
+```
+
+then point the app at it with the `WHISPER_MODEL` env var, or a
+`whisper-config.json` in your Electron `userData` folder:
+
+```json
+{ "model": "models/ggml-small.en.bin", "language": "en" }
+```
+
+Relative model paths resolve against `resources\whisper\`. `WHISPER_EXE` /
+`WHISPER_LANG` override the binary and language the same way. `tiny.en` is
+fast but drops some words; `small.en`/`medium` are noticeably more accurate
+at higher latency.
 
 ## Tests & verification
 
@@ -76,7 +102,9 @@ npm run build:win :: NSIS installer + portable exe
 
 The sidecar and the VAD model ship inside the package via electron-builder
 `extraResources`; the app resolves them at runtime in both dev and packaged
-layouts (`electron/audio/paths.ts`).
+layouts (`electron/audio/paths.ts`). Whisper binaries are **not** bundled yet
+(M7 scope): the packaged overlay warns and runs without transcripts until they
+are placed under the install's `resources\whisper\`.
 
 ## Hotkeys (defaults)
 

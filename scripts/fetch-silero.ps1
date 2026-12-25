@@ -14,12 +14,17 @@ $outDir = Join-Path $root 'resources\models'
 $out = Join-Path $outDir 'silero_vad_16k_sequence.onnx'
 
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-curl.exe -L --connect-timeout 20 -o $out `
+# -sS: silent progress (curl writes the progress bar to stderr, which PS 5.1
+# turns into a terminating NativeCommandError when output is redirected).
+$ErrorActionPreference = 'Continue'
+curl.exe -sS -L --connect-timeout 20 -o $out `
   'https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad_16k_sequence.onnx'
-if ($LASTEXITCODE -ne 0) { throw "curl failed ($LASTEXITCODE)" }
+$curlExit = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($curlExit -ne 0) { throw "curl failed ($curlExit)" }
 
 $size = (Get-Item $out).Length
 if ($size -lt 1000000) {
-  throw "downloaded file too small ($size bytes) — likely an HTML error page"
+  throw "downloaded file too small ($size bytes) - likely an HTML error page"
 }
 Write-Host "silero_vad_16k_sequence.onnx -> $out ($size bytes)"

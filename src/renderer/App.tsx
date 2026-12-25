@@ -86,6 +86,10 @@ export default function App() {
         </div>
       )}
 
+      {caps && !caps.stt.available && (
+        <div className="warn">Local speech-to-text unavailable: {caps.stt.reason}</div>
+      )}
+
       {caps && !caps.contentProtectionSupported && (
         <div className="warn">
           Windows build {caps.osBuild} &lt; 19041: screen capture will show a black rectangle instead of

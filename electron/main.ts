@@ -1,11 +1,13 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, screen, Menu } from 'electron'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import type { Capabilities, PipelineStatus, VadState } from '../src/shared/ipc'
+import type { Capabilities, PipelineStatus, TranscriptLine, VadState } from '../src/shared/ipc'
 import { CONTENT_PROTECTION_MIN_BUILD, parseOsBuild } from '../src/shared/osinfo'
 import { AudioPipeline } from './audio/pipeline'
 import { resolveBundledResource } from './audio/paths'
 import { sidecarInfo } from './audio/sidecar'
+import { WhisperStt } from './audio/stt'
+import type { VadEvent } from './audio/vad'
 
 /**
  * Open Ai caller — main process.
@@ -44,10 +46,16 @@ let clickThrough = false
 
 // ---- M2 audio pipeline (sidecar -> pipe -> Silero VAD) ----
 const pipeline = new AudioPipeline()
+// Track latest values so the renderer can resync events it missed while the
+// page was still loading (status fires before the overlay mounts otherwise).
+let latestVadState: VadState = { them: false, me: false }
+let latestPipelineStatus: PipelineStatus = 'stopped'
 pipeline.on('state', (s: VadState) => {
+  latestVadState = s
   overlay?.webContents.send('vad:state', s)
 })
 pipeline.on('status', (s: PipelineStatus) => {
+  latestPipelineStatus = s
   overlay?.webContents.send('pipeline:status', s)
 })
 
@@ -60,6 +68,30 @@ async function startPipeline(): Promise<void> {
     console.error('[pipeline] failed to start:', err instanceof Error ? err.message : err)
   }
 }
+
+// ---- M3 local speech-to-text (whisper.cpp CLI, no API keys) ----
+const stt = new WhisperStt()
+const transcript: TranscriptLine[] = []
+const TRANSCRIPT_MAX_LINES = 200
+
+function appendTranscript(source: TranscriptLine['source'], text: string): void {
+  transcript.push({
+    id: `${Date.now()}-${transcript.length}`,
+    source,
+    text,
+    final: true,
+    ts: Date.now(),
+  })
+  while (transcript.length > TRANSCRIPT_MAX_LINES) transcript.shift()
+  overlay?.webContents.send('transcript:update', [...transcript])
+}
+
+pipeline.on('vad-event', (ev: VadEvent) => {
+  if (ev.type !== 'speech_end' || ev.pcm.length === 0) return
+  void stt.transcribe(ev.source, ev.pcm).then((text) => {
+    if (text) appendTranscript(ev.source, text)
+  })
+})
 
 const HOTKEYS = {
   panic: 'Ctrl+Shift+Space',
@@ -120,6 +152,13 @@ function createOverlay(): BrowserWindow {
     void win.loadFile(path.join(__dirname, '..', '..', 'dist-renderer', 'index.html'))
   }
 
+  // Push state the renderer may have missed while the page was loading.
+  win.webContents.on('did-finish-load', () => {
+    win.webContents.send('pipeline:status', latestPipelineStatus)
+    win.webContents.send('vad:state', latestVadState)
+    if (transcript.length > 0) win.webContents.send('transcript:update', [...transcript])
+  })
+
   win.on('closed', () => {
     overlay = null
   })
@@ -157,6 +196,7 @@ function capabilities(): Capabilities {
     micDevicePresent: true,
     networkOnline: safeOnline(),
     sidecar: sidecarInfo(),
+    stt: stt.info(),
   }
 }
 

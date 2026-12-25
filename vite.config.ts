@@ -11,5 +11,11 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    watch: {
+      // Tools that save via a sibling temp dir (atomic writes) create transient
+      // files the watcher can race on (EBUSY), and a watcher error would kill
+      // the dev server. Ignore those patterns.
+      ignored: ['**/.*.tmpdir/**', '**/*.tmp'],
+    },
   },
 })

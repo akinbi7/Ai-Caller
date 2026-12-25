@@ -96,6 +96,8 @@ export class AudioPipeline extends EventEmitter {
   }
 
   private onVadEvent(ev: VadEvent): void {
+    // Raw events for downstream consumers (M3 STT listens for speech_end).
+    this.emit('vad-event', ev)
     if (ev.type === 'speech_start') {
       console.log(`[vad] ${ev.source} speech started`)
       this.setSpeaking(ev.source, true)

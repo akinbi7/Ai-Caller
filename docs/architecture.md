@@ -27,8 +27,8 @@ loopback device ─┐
 mic device ──────┘                              400 ms endpointing, 500 ms pre-roll)
                                                  │
                                                  ▼
-                                    STT (Deepgram Nova-3 primary,
-                                    Groq whisper-large-v3-turbo fallback)
+                                    STT (local whisper.cpp tiny.en via CLI
+                                    subprocess - no API keys, per-source queue)
                                                  │
                                                  ▼
                               labelled transcript (them/me, interim/final)
@@ -46,9 +46,11 @@ mic device ──────┘                              400 ms endpointing
 ## Storage
 
 - `better-sqlite3` + `sqlite-vec`: chunks with section labels, embeddings cached by chunk hash.
-- API keys: Electron `safeStorage` (DPAPI on Windows) — never plaintext JSON.
-  (Spec pinned `keytar`; keytar is archived upstream, safeStorage is the maintained
-  DPAPI equivalent and satisfies "Credential Manager or DPAPI-encrypted".)
+- API keys: none required so far — M3 STT runs local whisper.cpp. If a future
+  cloud feature is added (M5 LLM), keys go through onboarding + Electron
+  `safeStorage` (DPAPI on Windows) — never plaintext JSON, never in the repo.
+  (Spec pinned `keytar`; keytar is archived upstream, safeStorage is the
+  maintained DPAPI equivalent.)
 - Audio: nothing written to disk by default.
 
 ## M2 notes (audio capture + voice detection)
@@ -78,6 +80,38 @@ mic device ──────┘                              400 ms endpointing
   machine, and no API keys exist anywhere yet. M3+ keys go through
   onboarding + `safeStorage` (DPAPI) only, never in code.
 
+## M3 notes (local speech-to-text + live transcript)
+
+- **No cloud STT, no API keys.** The original plan (Deepgram Nova-3 / Groq
+  fallback) is replaced by **local whisper.cpp** per product constraint.
+  `whisper-cli.exe` runs as a subprocess per utterance — subprocess (not a
+  native binding) keeps model swapping trivial, isolates crashes, and works
+  with any stock whisper.cpp build.
+- **Flow**: VAD `speech_end` (utterance PCM incl. 500 ms pre-roll) → temp WAV
+  (16 kHz mono s16) → `whisper-cli -m <model> -f <wav> -l en -nt -np -t 4` →
+  timestamp-stripped text → `transcript:update` IPC → overlay lines labelled
+  Interviewer (them) / You (me). Per-source serial queues (speakers overlap);
+  a failed utterance is dropped and logged — transcription never stalls
+  capture. Latency ≈ 1.2–1.5 s per utterance (tiny.en, CPU). Pipe reconnect
+  lives in the M2 pipeline; renderer resyncs missed state on page load.
+- **Model swap (no code change)**: default `resources/whisper/models/ggml-tiny.en.bin`.
+  Override via `WHISPER_EXE` / `WHISPER_MODEL` / `WHISPER_LANG` env vars or
+  `<userData>/whisper-config.json` (`{"model": "models/ggml-small.en.bin"}`;
+  relative paths resolve against `resources/whisper/`). Fetch alternates with
+  `scripts/fetch-whisper.ps1 -Model ggml-small.en.bin`.
+- **Provisioning**: whisper binaries are gitignored; `scripts/fetch-whisper.ps1`
+  downloads a pinned build (commit-tagged release `b5907`, `whisper-bin-x64.zip`
+  — version-tagged releases ship source only) plus the model.
+- **Quality notes (tiny.en)**: drops some words on fast/soft speech; pre-roll
+  can duplicate a boundary word across two utterance lines; `[BLANK_AUDIO]`
+  hallucinations on silence fragments are filtered. `ggml-small.en.bin` is a
+  one-command swap for noticeably better accuracy.
+- **Limitation**: transcript lines are utterance-level finals (no word-level
+  interims yet); the build also ships `whisper-stream.exe` for a future
+  streaming pass.
+- **Packaging**: whisper binaries are not in `extraResources` yet (dev-first
+  milestone); M7 will bundle or fetch them.
+
 ## Stealth constraints (non-negotiable, enforced in `electron/main.ts`)
 
 1. `win.setContentProtection(true)` on create and re-asserted on show.
@@ -93,7 +127,7 @@ mic device ──────┘                              400 ms endpointing
 
 1. M1 — shell + stealth overlay ✅
 2. M2 — AudioTap sidecar + VAD ✅ (2026-12-25)
-3. M3 — STT + transcript + reconnect
+3. M3 — STT + transcript + reconnect ✅ (2026-12-25, local whisper.cpp — no cloud APIs)
 4. M4 — ingestion + retrieval + profile card + gap analysis
 5. M5 — answer engine
 6. M6 — hotkeys, lifecycle, export, cost meter
