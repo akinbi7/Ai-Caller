@@ -1,0 +1,27 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { MainEvents, RendererApi } from '../src/shared/ipc'
+
+/**
+ * Typed contextBridge preload. No nodeIntegration in the renderer.
+ */
+const api: RendererApi = {
+  capabilities: () => ipcRenderer.invoke('sys:capabilities'),
+  hideOverlay: () => ipcRenderer.invoke('overlay:hide'),
+  showOverlay: () => ipcRenderer.invoke('overlay:show'),
+  setOpacity: (v: number) => ipcRenderer.invoke('overlay:set-opacity', v),
+  setClickThrough: (on: boolean) => ipcRenderer.invoke('overlay:set-clickthrough', on),
+  startSession: () => ipcRenderer.invoke('session:start'),
+  endSession: () => ipcRenderer.invoke('session:end'),
+  answerNow: () => ipcRenderer.invoke('answer:now'),
+  answerShorter: () => ipcRenderer.invoke('answer:shorter'),
+  answerExpand: () => ipcRenderer.invoke('answer:expand'),
+  setAnswerMode: (mode: 'auto' | 'manual') => ipcRenderer.invoke('answer:mode', mode),
+}
+
+contextBridge.exposeInMainWorld('api', api)
+
+// Typed event subscription helper.
+function on<K extends keyof MainEvents>(event: K, cb: MainEvents[K]): void {
+  ipcRenderer.on(event, (_e, ...args) => (cb as (...a: unknown[]) => void)(...args))
+}
+contextBridge.exposeInMainWorld('on', on)

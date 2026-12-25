@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dist-electron/
+dist-renderer/
+release/
+*.log
+*.exe
+*.pdb
+.DS_Store
+sidecar/AudioTap/bin/
+sidecar/AudioTap/obj/
+.env
+*.local
+devices.out.txt
+devices.err.txt
+*.wav
