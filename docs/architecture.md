@@ -45,7 +45,11 @@ mic device ──────┘                              400 ms endpointing
 
 ## Storage
 
-- `better-sqlite3` + `sqlite-vec`: chunks with section labels, embeddings cached by chunk hash.
+- `better-sqlite3` (pinned v12 + `npm run fix:sqlite`): documents / chunks /
+  embeddings / gaps / settings; embeddings cached by chunk-text sha256;
+  retrieval is in-process brute-force cosine (no sqlite-vec — m4-plan delta 4).
+  DB at `<userData>/library.sqlite`; original files copied to
+  `<userData>/library/`.
 - API keys: none required so far — M3 STT runs local whisper.cpp. If a future
   cloud feature is added (M5 LLM), keys go through onboarding + Electron
   `safeStorage` (DPAPI on Windows) — never plaintext JSON, never in the repo.
@@ -112,6 +116,43 @@ mic device ──────┘                              400 ms endpointing
 - **Packaging**: whisper binaries are not in `extraResources` yet (dev-first
   milestone); M7 will bundle or fetch them.
 
+## M4 notes (library, embeddings, gap analysis, setup window)
+
+- **Library stack** (`electron/library/`, Electron-free except the native DB):
+  readers (md/txt/pdf) → section-pure chunker (~600-char target; chunks never
+  mix sections — mixed chunks give ambiguous labels and diluted embeddings) →
+  hash-cached embeddings → SQLite. Gap extraction reads the **original stored
+  file** (chunk normalization destroys the line structure its bullet/heading
+  heuristics need; PDFs fall back to chunk text).
+- **Embedder**: all-MiniLM-L6-v2 ONNX + hand-rolled BERT WordPiece tokenizer on
+  the existing onnxruntime-node — no transformers.js (dep risk; the
+  `scripts/probe-embed.mjs` probe validates similarity structure: related
+  ≈ 0.69 vs unrelated ≈ 0.01). Mean-pooled + L2-normalized, so cosine = dot.
+- **Retrieval**: brute-force cosine over chunk vectors (sub-ms at library
+  scale); `topK(query, k)` API ready for M5; profile-card chunks always
+  prepended. No sqlite-vec (see docs/m4-plan.md, delta 4).
+- **Gap analysis (no LLM)**: heuristic requirement extraction from the active
+  JD (Requirements/Qualifications/Skills/Nice-to-have zones; bullets + short
+  lines; whole-doc bullet fallback) → per-requirement top-1 similarity →
+  matched ≥ 0.38 / partial ≥ 0.25 / missing. Thresholds **calibrated against
+  the fixture probe** — MiniLM dilutes short requirements against multi-topic
+  chunks, so the generic 0.55/0.35 range under-matched real CVs. Evidence
+  snippets become "bridges"; missing rows get learning-plan guidance. M5 can
+  upgrade bridges to generated talking points.
+- **Setup window**: normal (non-stealth) 960×660 window, same bundle via
+  `?win=setup`; sections Add CV / Add job description / Skill gaps / Settings.
+  Auto-opens on first run with an empty library; overlay ⚙ reopens it; the
+  panic hotkey hides both windows. Settings writes M3's `whisper-config.json`
+  + an embedding-model kv — model swapping stays click-away.
+- **Native dep**: better-sqlite3 pinned v12 (v13+ ships Node-ABI-only bundled
+  prebuilds and this machine has no C++ toolchain); `npm run fix:sqlite`
+  installs the official Electron-125 prebuild after every npm install (the
+  loader prefers `build/Release` over bundled prebuilds). pdf-parse is v2
+  (class API, Apache-2.0).
+- **Tooling**: `npm run probe:library` (ingest → cache → search → gaps
+  verification inside Electron) and `npm run seed:library` (fixture JD+CV into
+  the real library for UI testing).
+
 ## Stealth constraints (non-negotiable, enforced in `electron/main.ts`)
 
 1. `win.setContentProtection(true)` on create and re-asserted on show.
@@ -128,7 +169,7 @@ mic device ──────┘                              400 ms endpointing
 1. M1 — shell + stealth overlay ✅
 2. M2 — AudioTap sidecar + VAD ✅ (2026-12-25)
 3. M3 — STT + transcript + reconnect ✅ (2026-12-25, local whisper.cpp — no cloud APIs)
-4. M4 — ingestion + retrieval + profile card + gap analysis
+4. M4 — ingestion + retrieval + profile card + gap analysis ✅ (2026-12-26, local MiniLM embeddings + SQLite + setup window)
 5. M5 — answer engine
 6. M6 — hotkeys, lifecycle, export, cost meter
 7. M7 — packaging + onboarding

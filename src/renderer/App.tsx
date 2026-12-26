@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AnswerCard, Capabilities, ConnStatus, GapItem, PipelineStatus, TranscriptLine, VadState } from '../shared/ipc'
+import SetupApp from './SetupApp'
 
 /**
  * Overlay card: status pill, live transcript, answer card, gap panel,
  * opacity slider, click-through pin. Dark theme, system font, 120 ms fade only.
  */
-export default function App() {
+function OverlayApp() {
   const [caps, setCaps] = useState<Capabilities | null>(null)
   const [status, setStatus] = useState<ConnStatus>('standby')
   const [lines, setLines] = useState<TranscriptLine[]>([])
@@ -52,6 +53,13 @@ export default function App() {
       <div className="grip">
         <span className="title">{APP_TITLE_PLACEHOLDER}</span>
         <span className={statusClass}>{statusLabel(status)}</span>
+        <button
+          className="iconbtn"
+          title="Open setup (library, skill gaps, settings)"
+          onClick={() => void window.api.openSetup()}
+        >
+          ⚙
+        </button>
         <button
           className="iconbtn"
           title={clickThrough ? 'Click-through ON (Ctrl+Shift+X)' : 'Click-through OFF (Ctrl+Shift+X)'}
@@ -163,6 +171,12 @@ export default function App() {
 }
 
 const APP_TITLE_PLACEHOLDER = 'Meeting Notes'
+
+/** Route by window: the setup window loads the same bundle with ?win=setup. */
+export default function App() {
+  const isSetup = new URLSearchParams(window.location.search).get('win') === 'setup'
+  return isSetup ? <SetupApp /> : <OverlayApp />
+}
 
 function pipelineLabel(s: PipelineStatus): string {
   switch (s) {

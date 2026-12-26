@@ -21,10 +21,17 @@
     "dist": "npm run build && electron-builder --win portable --x64",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "lint": "eslint .",
-    "test": "node --test \"tests/**/*.test.mjs\""
+    "test": "node --test \"tests/**/*.test.mjs\"",
+    "fetch:whisper": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\fetch-whisper.ps1",
+    "fetch:embedder": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\fetch-embedder.ps1",
+    "fetch:silero": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\fetch-silero.ps1",
+    "fix:sqlite": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\fix-sqlite-electron.ps1",
+    "probe:library": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\run-probe-library.ps1",
+    "seed:library": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\run-electron-task.ps1 -Task scripts\\seed-library.cjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.9.0",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.5.0",
     "@types/react": "^18.3.5",
     "@types/react-dom": "^18.3.0",
@@ -97,6 +104,8 @@
     "onnxruntime-node@1.31.1": true
   },
   "dependencies": {
-    "onnxruntime-node": "^1.31.1"
+    "better-sqlite3": "^12.11.1",
+    "onnxruntime-node": "^1.31.1",
+    "pdf-parse": "^2.4.5"
   }
 }

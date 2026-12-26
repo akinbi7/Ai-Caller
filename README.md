@@ -4,9 +4,10 @@ Live transcript + cue-card answers for your own interviews, rendered in an overl
 that is invisible to screen share, hidden from the taskbar/Alt-Tab, and one panic
 hotkey away from gone.
 
-> Status: early development. **M1 (stealth overlay)** and **M2 (audio capture +
-> voice activity detection)** are complete and working. See
-> [docs/architecture.md](docs/architecture.md) for the design and roadmap.
+> Status: early development. **M1 (stealth overlay), M2 (audio capture + VAD),
+> M3 (local Whisper STT) and M4 (document library + skill-gap analysis)** are
+> complete and working. See [docs/architecture.md](docs/architecture.md) for the
+> design and roadmap.
 
 ## What it does
 
@@ -21,8 +22,13 @@ hotkey away from gone.
   one-command swap (below).
 - Shows a **live "speaking" indicator** in the overlay — THEM / YOU dots plus a
   listening/reconnecting status tag.
-- Planned (M3+): labelled live transcript, retrieval-augmented answer cards,
-  question-gap analysis against the job description.
+- Builds a **local document library** (CV, job descriptions, notes) — chunked,
+  embedded with a local MiniLM model, stored in SQLite — and runs
+  **skill-gap analysis**: each JD requirement is matched against your evidence
+  and classified matched / partial / missing, with the best evidence snippet as
+  a "bridge". Live in a dedicated setup window and the overlay gap panel.
+- Planned (M5+): question detection in the transcript, retrieval-augmented
+  answer cards (local LLM), export + cost metering.
 
 ## Milestones
 
@@ -31,17 +37,18 @@ hotkey away from gone.
 | M1 | Shell + stealth overlay (capture-excluded, no taskbar/Alt-Tab, panic hotkey) | ✅ done |
 | M2 | AudioTap sidecar + Silero VAD + live speaking indicator | ✅ done |
 | M3 | STT + transcript + reconnect (local whisper.cpp, no API keys) | ✅ done |
-| M4 | Ingestion + retrieval + profile card + gap analysis | planned |
+| M4 | Ingestion + retrieval + profile card + gap analysis (local embeddings, SQLite) | ✅ done |
 | M5 | Answer engine | planned |
 | M6 | Hotkeys, lifecycle, export, cost meter | planned |
 | M7 | Packaging + onboarding | planned |
 
 ## Privacy
 
-- **M1/M2 are fully local.** No audio is written to disk, nothing leaves your
-  machine, and there are no API keys anywhere in the codebase — none are needed.
-- Future milestones (STT/LLM) will use **your own API keys**, entered at
-  first-run onboarding and stored via Windows DPAPI (Electron `safeStorage`) —
+- **M1–M4 are fully local.** No audio is written to disk, documents never leave
+  your machine, and there are no API keys anywhere in the codebase — none are
+  needed. Speech-to-text, voice detection, and embeddings all run on-device.
+- If you ever opt into a cloud feature (e.g. a hosted LLM for M5), keys will go
+  through first-run onboarding and Windows DPAPI (Electron `safeStorage`) —
   never plaintext, never in the repository.
 
 ## Requirements
@@ -56,21 +63,26 @@ hotkey away from gone.
 
 ```bat
 npm install
-pwsh -File scripts\build-sidecar.ps1  :: build AudioTap.exe -> resources\AudioTap\
-pwsh -File scripts\fetch-whisper.ps1  :: whisper.cpp CLI + tiny.en model -> resources\whisper\
-npm run dev                           :: Vite + Electron with hot reload
+npm run fix:sqlite      :: Electron-ABI native binding for better-sqlite3 (required after every npm install)
+npm run fetch:whisper   :: whisper.cpp CLI + tiny.en model -> resources\whisper\
+npm run fetch:embedder  :: MiniLM embedding model -> resources\models\embeddings\
+npm run dev             :: Vite + Electron with hot reload (opens the setup window on first run)
 ```
 
+Building the audio sidecar needs the .NET 8 SDK: `npm run dev` does not build
+it — run `pwsh -File scripts\build-sidecar.ps1` (or `powershell -File
+scripts\build-sidecar.ps1`) once after cloning.
+
 The Silero VAD model is committed under `resources\models\`. If it is missing,
-restore it with `pwsh -File scripts\fetch-silero.ps1`. Whisper binaries are
-never committed (gitignored) — `fetch-whisper.ps1` downloads them.
+restore it with `npm run fetch:silero`. Whisper and embedding binaries are
+never committed (gitignored) — the fetch scripts download them.
 
 ### Swapping the Whisper model
 
 No code changes required. Fetch a different model, e.g.:
 
 ```bat
-pwsh -File scripts\fetch-whisper.ps1 -Model ggml-small.en.bin
+npm run fetch:whisper -- -Model ggml-small.en.bin
 ```
 
 then point the app at it with the `WHISPER_MODEL` env var, or a
@@ -85,12 +97,38 @@ Relative model paths resolve against `resources\whisper\`. `WHISPER_EXE` /
 fast but drops some words; `small.en`/`medium` are noticeably more accurate
 at higher latency.
 
+The setup window's **Settings** section exposes both model pickers (plus
+language and overlay opacity) — no env vars or config files needed for normal
+use.
+
+## Setup window
+
+The app opens a normal (non-stealth) setup window for library management, and
+auto-opens it on first run when the library is empty. The overlay's ⚙ button
+reopens it anytime. Four sections:
+
+- **Add CV** — ingest your CV, supporting notes, and an optional `profile.md`
+  career card (always prepended to answer context in M5). `.pdf` / `.md` /
+  `.txt`, multi-select, embeddings cached by content hash (re-ingesting
+  identical content is free).
+- **Add job description** — same flow, tagged as JD. Several JDs can be
+  stored; the active one (◎) drives gap analysis. Adding a JD triggers
+  analysis automatically.
+- **Skill gaps** — coverage bar (matched / partial / missing) + one row per
+  requirement with its best evidence "bridge" from your CV/notes.
+- **Settings** — Whisper model, embedding model, language, overlay opacity,
+  library folder.
+
+The panic hotkey (`Ctrl+Shift+Space`) hides the overlay **and** the setup
+window — one keystroke clears everything visible before you share your screen.
+
 ## Tests & verification
 
 ```bat
 npm test                             :: unit tests
 node scripts\test-audiotap.mjs 5000  :: live pipe smoke test (both audio sources must stream)
 node scripts\probe-vad.mjs 16000     :: VAD end-to-end probe (speaks via Windows TTS, reports detections)
+npm run probe:library                :: library end-to-end probe (ingest -> cache -> search -> gaps)
 ```
 
 ## Package (portable / installer)
@@ -104,7 +142,8 @@ The sidecar and the VAD model ship inside the package via electron-builder
 `extraResources`; the app resolves them at runtime in both dev and packaged
 layouts (`electron/audio/paths.ts`). Whisper binaries are **not** bundled yet
 (M7 scope): the packaged overlay warns and runs without transcripts until they
-are placed under the install's `resources\whisper\`.
+are placed under the install's `resources\whisper\`. The embedding model is
+bundled when present at build time (run `npm run fetch:embedder` first).
 
 ## Hotkeys (defaults)
 
@@ -127,10 +166,13 @@ are placed under the install's `resources\whisper\`.
 ```
 electron/          main process: overlay window, hotkeys, IPC, audio pipeline
   audio/           sidecar spawn + path resolution, pipe client, Silero VAD engine
-src/renderer/      overlay UI (React)
+  library/         M4: SQLite store, chunker, readers, MiniLM embedder, ingest,
+                   search, gap analysis (Electron-free except the native DB)
+src/renderer/      overlay UI + setup window (React, one bundle, ?win=setup)
 src/shared/        typed IPC contract shared by main and renderer
 sidecar/AudioTap/  .NET 8 + NAudio source: loopback + mic capture, format conversion
-resources/         AudioTap.exe (built), Silero VAD model (committed)
+resources/         AudioTap.exe (built), Silero VAD model (committed),
+                   whisper + embedding models (fetched, gitignored)
 scripts/           build, fetch, and verification tooling
 docs/              architecture + milestone notes
 ```

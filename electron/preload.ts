@@ -16,6 +16,18 @@ const api: RendererApi = {
   answerShorter: () => ipcRenderer.invoke('answer:shorter'),
   answerExpand: () => ipcRenderer.invoke('answer:expand'),
   setAnswerMode: (mode: 'auto' | 'manual') => ipcRenderer.invoke('answer:mode', mode),
+  // M4 library + setup window
+  libList: () => ipcRenderer.invoke('lib:list'),
+  libAdd: (kind) => ipcRenderer.invoke('lib:add', kind),
+  libRemove: (id) => ipcRenderer.invoke('lib:remove', id),
+  libReingest: (id) => ipcRenderer.invoke('lib:reingest', id),
+  libSetActiveJd: (id) => ipcRenderer.invoke('lib:set-active-jd', id),
+  gapsAnalyze: () => ipcRenderer.invoke('gaps:analyze'),
+  gapsGet: () => ipcRenderer.invoke('gaps:get'),
+  settingsGet: () => ipcRenderer.invoke('settings:get'),
+  settingsSet: (patch) => ipcRenderer.invoke('settings:set', patch),
+  openSetup: () => ipcRenderer.invoke('setup:open'),
+  closeSetup: () => ipcRenderer.invoke('setup:close'),
 }
 
 contextBridge.exposeInMainWorld('api', api)

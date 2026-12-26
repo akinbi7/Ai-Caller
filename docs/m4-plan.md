@@ -98,3 +98,40 @@ API → gap analysis+panel → docs/tests.
 
 First implementation step: verify `better-sqlite3` installs cleanly against
 Electron 31, since that is the riskiest assumption.
+
+---
+
+## Implementation deltas (2026-12-26 — what changed from this plan)
+
+1. **Setup window replaces the overlay "Add document" button.** The approved UI
+   sketch (Add CV / Add job description / Skill gaps / Settings) became a
+   dedicated normal window (same bundle, `?win=setup`), auto-opening on first
+   run with an empty library; the overlay keeps only the ⚙ button + live gap
+   panel. The panic hotkey hides both windows.
+2. **Embedder: hand-rolled BERT WordPiece + ONNX** (onnxruntime-node, already a
+   dependency) instead of @huggingface/transformers — fewer deps, no ORT
+   version coupling; `scripts/probe-embed.mjs` validates similarity structure
+   (related 0.69 vs unrelated 0.01). Model: all-MiniLM-L6-v2 fp32 ONNX +
+   vocab.txt via `scripts/fetch-embedder.ps1`.
+3. **Gap thresholds calibrated: matched 0.38 / partial 0.25** (plan said
+   0.55/0.35). The fixture probe showed MiniLM dilutes short requirements
+   against multi-topic chunks (strong match ≈ 0.40, noise ≈ 0.20); generic
+   thresholds under-matched real CVs.
+4. **better-sqlite3 pinned v12** + `scripts/fix-sqlite-electron.ps1`: v13+
+   ships only Node-ABI bundled prebuilds (no Electron assets) and the dev
+   machine has no C++ toolchain; v12 publishes official Electron-125
+   prebuilds. The fix script re-applies them after every `npm install`
+   (install scripts are policy-gated in this environment). The plan's
+   risk-1 materialized exactly as feared — and was resolved without build
+   tools.
+5. **pdf-parse v2** (class API `new PDFParse({data})` → `getText()`,
+   Apache-2.0) — the plan-era v1 deep-import path no longer exists.
+6. **Section-pure chunks**: the chunker never mixes heading sections in one
+   chunk (found via unit tests: mixed chunks give ambiguous section labels and
+   diluted embeddings — the root cause of the first calibration skew).
+7. **Gap extraction reads the original stored file**, not chunk text
+   (normalization destroys the line structure its heuristics need; PDFs fall
+   back to chunk text).
+8. **Tooling added**: `npm run probe:library` (Electron-ABI integration probe)
+   and `npm run seed:library` (fixture data into the real library for UI
+   verification).

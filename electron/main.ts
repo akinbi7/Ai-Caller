@@ -1,13 +1,29 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, screen, Menu } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen, Menu } from 'electron'
 import * as os from 'node:os'
+import * as fs from 'node:fs'
 import * as path from 'node:path'
-import type { Capabilities, PipelineStatus, TranscriptLine, VadState } from '../src/shared/ipc'
+import type {
+  Capabilities,
+  DocKind,
+  GapItem,
+  GapsResult,
+  LibProgress,
+  LibraryDoc,
+  PipelineStatus,
+  SettingsState,
+  TranscriptLine,
+  VadState,
+} from '../src/shared/ipc'
 import { CONTENT_PROTECTION_MIN_BUILD, parseOsBuild } from '../src/shared/osinfo'
 import { AudioPipeline } from './audio/pipeline'
 import { resolveBundledResource } from './audio/paths'
 import { sidecarInfo } from './audio/sidecar'
 import { WhisperStt } from './audio/stt'
 import type { VadEvent } from './audio/vad'
+import { analyzeGaps } from './library/analyze'
+import { createEmbedder, type Embedder } from './library/embedder'
+import { LibraryDb, type DocRow } from './library/db'
+import { ingestFile } from './library/ingest'
 
 /**
  * Open Ai caller — main process.
@@ -93,6 +109,212 @@ pipeline.on('vad-event', (ev: VadEvent) => {
   })
 })
 
+// ---- M4 library service (documents, embeddings, gaps, setup window) ----
+const LIBRARY_EMBEDDING_DEFAULT = 'all-MiniLM-L6-v2'
+let libDb: LibraryDb | null = null
+let libEmbedder: Promise<Embedder> | null = null
+let setupWin: BrowserWindow | null = null
+let gapsAnalyzing = false
+
+function libraryDir(): string {
+  return path.join(app.getPath('userData'), 'library')
+}
+
+function lib(): LibraryDb {
+  if (!libDb) {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true })
+    libDb = new LibraryDb(path.join(app.getPath('userData'), 'library.sqlite'))
+  }
+  return libDb
+}
+
+function embeddingModelName(): string {
+  return process.env.EMBEDDING_MODEL || lib().getSetting('embeddingModel') || LIBRARY_EMBEDDING_DEFAULT
+}
+
+function getEmbedder(): Promise<Embedder> {
+  if (!libEmbedder) {
+    const dir = resolveBundledResource('models', 'embeddings', embeddingModelName())
+    libEmbedder = createEmbedder(dir).catch((err) => {
+      libEmbedder = null // allow a retry after the model is fetched
+      throw err
+    })
+  }
+  return libEmbedder
+}
+
+function whisperConfigPath(): string {
+  return path.join(app.getPath('userData'), 'whisper-config.json')
+}
+
+function readWhisperConfig(): { exe?: string; model?: string; language?: string } {
+  try {
+    const p = whisperConfigPath()
+    if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, 'utf8')) as Record<string, string>
+  } catch {
+    /* bad config file - fall back to defaults */
+  }
+  return {}
+}
+
+function libList(): LibraryDoc[] {
+  const d = lib()
+  const counts = d.chunkCounts()
+  return d.listDocuments().map((row: DocRow) => ({
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    chunks: counts.get(row.id) ?? 0,
+    ingestedAt: row.ingested_at,
+    active: row.active === 1,
+  }))
+}
+
+function pushToWindows(channel: string, ...args: unknown[]): void {
+  for (const w of [overlay, setupWin]) {
+    if (w && !w.isDestroyed()) w.webContents.send(channel, ...args)
+  }
+}
+
+function pushLibProgress(p: LibProgress): void {
+  pushToWindows('lib:progress', p)
+}
+
+async function ingestWithProgress(filePath: string, kind: DocKind, replaceDocId?: number): Promise<void> {
+  try {
+    const emb = await getEmbedder()
+    const result = await ingestFile({
+      db: lib(),
+      embedder: emb,
+      libraryDir: libraryDir(),
+      filePath,
+      kind,
+      replaceDocId,
+      onProgress: pushLibProgress,
+    })
+    console.log(
+      `[library] ingested ${kind} "${result.title}": ${result.chunks} chunks ` +
+        `(${result.embedded} embedded, ${result.reused} reused)`,
+    )
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    pushLibProgress({ phase: 'error', message })
+    console.error('[library] ingest failed:', message)
+    throw err
+  }
+}
+
+async function runGapAnalysis(): Promise<void> {
+  if (gapsAnalyzing) return
+  const d = lib()
+  if (!d.getActiveJd() && !d.latestJd()) return
+  gapsAnalyzing = true
+  try {
+    pushLibProgress({ phase: 'gaps', message: 'analyzing job description...' })
+    const emb = await getEmbedder()
+    const result = await analyzeGaps({ db: d, embedder: emb })
+    if (result) {
+      pushToWindows('gap:update', result.rows)
+      console.log(`[library] gaps for "${result.jdTitle}": ${JSON.stringify(result.summary)}`)
+    }
+  } catch (err) {
+    console.error('[library] gap analysis failed:', err instanceof Error ? err.message : err)
+  } finally {
+    gapsAnalyzing = false
+    pushToWindows('lib:changed')
+  }
+}
+
+function buildGapsResult(): GapsResult {
+  const d = lib()
+  const jd = d.getActiveJd() ?? d.latestJd()
+  if (!jd) return { jdId: null, jdTitle: null, rows: [], summary: null, analyzedAt: null }
+  const rows = d.latestGaps(jd.id)
+  const items: GapItem[] = rows.map((g) => ({
+    requirement: g.requirement,
+    status: g.status === 'matched' || g.status === 'partial' ? g.status : 'missing',
+    bridge: g.bridge ?? undefined,
+  }))
+  const counts = { matched: 0, partial: 0, missing: 0 }
+  for (const it of items) counts[it.status]++
+  return {
+    jdId: jd.id,
+    jdTitle: jd.title,
+    rows: items,
+    summary: items.length ? { ...counts, total: items.length } : null,
+    analyzedAt: rows[0]?.analyzed_at ?? null,
+  }
+}
+
+async function buildSettings(): Promise<SettingsState> {
+  const cfg = readWhisperConfig()
+  const whisperDir = resolveBundledResource('whisper', 'models')
+  const whisperModels = fs.existsSync(whisperDir)
+    ? fs.readdirSync(whisperDir).filter((f) => f.endsWith('.bin')).sort()
+    : []
+  const embName = embeddingModelName()
+  let embDescribe = embName
+  try {
+    embDescribe = (await getEmbedder()).describe
+  } catch {
+    embDescribe = `${embName} (not fetched - run scripts\\fetch-embedder.ps1)`
+  }
+  const embDir = resolveBundledResource('models', 'embeddings')
+  const embeddingModels = fs.existsSync(embDir)
+    ? fs
+        .readdirSync(embDir, { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name)
+        .sort()
+    : []
+  return {
+    whisperModel: cfg.model || 'models/ggml-tiny.en.bin',
+    whisperModels,
+    embeddingModel: embName,
+    embeddingModels,
+    embeddingModelName: embDescribe,
+    language: cfg.language || 'en',
+    overlayOpacity: overlay?.getOpacity() ?? 0.96,
+    libraryPath: libraryDir(),
+    version: app.getVersion(),
+  }
+}
+
+function openSetupWindow(): void {
+  if (setupWin && !setupWin.isDestroyed()) {
+    setupWin.show()
+    setupWin.focus()
+    return
+  }
+  setupWin = new BrowserWindow({
+    width: 960,
+    height: 660,
+    minWidth: 760,
+    minHeight: 520,
+    show: false,
+    title: `${APP_TITLE} — Setup`,
+    backgroundColor: '#16171b',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      devTools: !app.isPackaged,
+    },
+  })
+  if (process.env.VITE_DEV_SERVER_URL) {
+    void setupWin.loadURL(`${process.env.VITE_DEV_SERVER_URL}/?win=setup`)
+  } else {
+    void setupWin.loadFile(path.join(__dirname, '..', '..', 'dist-renderer', 'index.html'), {
+      search: 'win=setup',
+    })
+  }
+  setupWin.on('ready-to-show', () => setupWin?.show())
+  setupWin.on('closed', () => {
+    setupWin = null
+  })
+}
+
 const HOTKEYS = {
   panic: 'Ctrl+Shift+Space',
   clickThrough: 'Ctrl+Shift+X',
@@ -175,8 +397,10 @@ function showOverlay(): void {
 }
 
 function hideOverlay(): void {
-  // Immediate hide — no fade (panic path).
+  // Immediate hide — no fade (panic path). Also clears the setup window so
+  // one keystroke removes everything visible.
   overlay?.hide()
+  setupWin?.hide()
 }
 
 function setClickThrough(on: boolean): boolean {
@@ -238,11 +462,91 @@ app.whenReady().then(() => {
     ipcMain.handle(ch, () => undefined)
   }
 
+  // ---- M4 library + setup window ----
+  ipcMain.handle('lib:list', () => libList())
+  ipcMain.handle('lib:add', async (_e, kind: DocKind) => {
+    const options = {
+      title: kind === 'jd' ? 'Add job description' : 'Add document',
+      filters: [{ name: 'Documents', extensions: ['md', 'markdown', 'txt', 'pdf'] }],
+      properties: ['openFile', 'multiSelections'] as ('openFile' | 'multiSelections')[],
+    }
+    const res =
+      overlay && !overlay.isDestroyed()
+        ? await dialog.showOpenDialog(overlay, options)
+        : await dialog.showOpenDialog(options)
+    if (res.canceled) return
+    for (const filePath of res.filePaths) {
+      await ingestWithProgress(filePath, kind)
+    }
+    void runGapAnalysis()
+  })
+  ipcMain.handle('lib:remove', (_e, id: number) => {
+    lib().removeDocument(id)
+    pushToWindows('lib:changed')
+  })
+  ipcMain.handle('lib:reingest', async (_e, id: number) => {
+    const row = lib().getDocument(id)
+    if (!row) throw new Error('document not found')
+    const src =
+      row.library_path && fs.existsSync(row.library_path) ? row.library_path : row.source_path
+    if (!src || !fs.existsSync(src)) throw new Error('source file missing')
+    await ingestWithProgress(src, row.kind, row.id)
+    void runGapAnalysis()
+  })
+  ipcMain.handle('lib:set-active-jd', (_e, id: number) => {
+    lib().setJdActive(id)
+    pushToWindows('lib:changed')
+    void runGapAnalysis()
+  })
+  ipcMain.handle('gaps:analyze', async () => {
+    await runGapAnalysis()
+  })
+  ipcMain.handle('gaps:get', () => buildGapsResult())
+  ipcMain.handle('settings:get', () => buildSettings())
+  ipcMain.handle(
+    'settings:set',
+    (
+      _e,
+      patch: Partial<Pick<SettingsState, 'whisperModel' | 'embeddingModel' | 'language' | 'overlayOpacity'>>,
+    ) => {
+      if (patch.overlayOpacity != null) {
+        overlay?.setOpacity(Math.min(1, Math.max(0.2, patch.overlayOpacity)))
+      }
+      if (patch.whisperModel != null || patch.language != null) {
+        const next = { ...readWhisperConfig() }
+        if (patch.whisperModel != null) next.model = patch.whisperModel
+        if (patch.language != null) next.language = patch.language
+        fs.writeFileSync(whisperConfigPath(), JSON.stringify(next, null, 2), 'utf8')
+        stt.reload()
+        console.log('[settings] whisper config updated:', JSON.stringify(next))
+      }
+      if (patch.embeddingModel != null) {
+        lib().setSetting('embeddingModel', patch.embeddingModel)
+        libEmbedder = null // recreate on next use
+      }
+    },
+  )
+  ipcMain.handle('setup:open', () => {
+    openSetupWindow()
+  })
+  ipcMain.handle('setup:close', () => {
+    setupWin?.close()
+  })
+
   showOverlay()
+
+  // First run: empty library -> open the setup window so onboarding starts.
+  if (libList().length === 0) openSetupWindow()
 })
 
 app.on('will-quit', () => {
   pipeline.dispose()
   globalShortcut.unregisterAll()
+  try {
+    libDb?.close()
+  } catch {
+    /* already closed */
+  }
+  libEmbedder?.then((e) => e.dispose()).catch(() => undefined)
 })
 app.on('window-all-closed', () => app.quit())

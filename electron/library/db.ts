@@ -1,0 +1,245 @@
+import Database from 'better-sqlite3'
+import type { DocKind } from '../../src/shared/ipc'
+
+/**
+ * SQLite library store for M4 (documents / chunks / embeddings / gaps /
+ * settings). better-sqlite3 is synchronous; all methods are safe to call
+ * from the main process directly.
+ *
+ * Embeddings are cached by chunk-text sha256 (hash PK): re-ingesting the
+ * same content never re-embeds. Deleting a document cascades to its chunks
+ * and then to embeddings no other chunk references (FK ON DELETE CASCADE).
+ *
+ * NOTE: better-sqlite3 is a native module - see scripts/fix-sqlite-electron.ps1
+ * for the Electron-ABI binding fix this project relies on.
+ */
+
+export interface DocRow {
+  id: number
+  kind: DocKind
+  title: string
+  source_path: string | null
+  library_path: string | null
+  sha: string | null
+  ingested_at: number
+  active: number
+}
+
+export interface GapRow {
+  id: number
+  jd_id: number
+  requirement: string
+  status: string
+  bridge: string | null
+  score: number
+  analyzed_at: number
+}
+
+export interface ChunkVecRow {
+  doc_id: number
+  idx: number
+  kind: string
+  title: string
+  section: string
+  text: string
+  hash: string
+  vec: Float32Array
+}
+
+export interface NewChunk {
+  idx: number
+  section: string
+  text: string
+  hash: string
+}
+
+export class LibraryDb {
+  private db: Database.Database
+
+  constructor(file: string) {
+    this.db = new Database(file)
+    this.db.pragma('journal_mode = WAL')
+    this.db.pragma('foreign_keys = ON')
+    this.migrate()
+  }
+
+  private migrate(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS documents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        source_path TEXT,
+        library_path TEXT,
+        sha TEXT,
+        ingested_at INTEGER NOT NULL,
+        active INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS chunks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        doc_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        idx INTEGER NOT NULL,
+        section TEXT NOT NULL DEFAULT '',
+        text TEXT NOT NULL,
+        hash TEXT NOT NULL REFERENCES embeddings(hash) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS embeddings (
+        hash TEXT PRIMARY KEY,
+        dim INTEGER NOT NULL,
+        vec BLOB NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS gaps (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        jd_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        requirement TEXT NOT NULL,
+        status TEXT NOT NULL,
+        bridge TEXT,
+        score REAL NOT NULL,
+        analyzed_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_chunks_doc ON chunks(doc_id);
+      CREATE INDEX IF NOT EXISTS idx_gaps_jd ON gaps(jd_id, analyzed_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_docs_kind ON documents(kind);
+    `)
+  }
+
+  // ---- documents ----
+
+  insertDocument(kind: DocKind, title: string, sourcePath: string, libraryPath: string, sha: string): number {
+    const r = this.db
+      .prepare('INSERT INTO documents (kind, title, source_path, library_path, sha, ingested_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(kind, title, sourcePath, libraryPath, sha, Date.now())
+    return Number(r.lastInsertRowid)
+  }
+
+  listDocuments(): DocRow[] {
+    return this.db.prepare('SELECT * FROM documents ORDER BY ingested_at, id').all() as DocRow[]
+  }
+
+  getDocument(id: number): DocRow | undefined {
+    return this.db.prepare('SELECT * FROM documents WHERE id = ?').get(id) as DocRow | undefined
+  }
+
+  chunkCounts(): Map<number, number> {
+    const rows = this.db
+      .prepare('SELECT doc_id, COUNT(*) AS c FROM chunks GROUP BY doc_id')
+      .all() as { doc_id: number; c: number }[]
+    return new Map(rows.map((r) => [r.doc_id, r.c]))
+  }
+
+  /** Mark one JD active for gap analysis (all other JDs deactivated). */
+  setJdActive(id: number): void {
+    const tx = this.db.transaction(() => {
+      this.db.prepare("UPDATE documents SET active = 0 WHERE kind = 'jd'").run()
+      this.db.prepare("UPDATE documents SET active = 1 WHERE id = ? AND kind = 'jd'").run(id)
+    })
+    tx()
+  }
+
+  getActiveJd(): DocRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM documents WHERE kind = 'jd' AND active = 1 ORDER BY id LIMIT 1")
+      .get() as DocRow | undefined
+  }
+
+  latestJd(): DocRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM documents WHERE kind = 'jd' ORDER BY ingested_at DESC, id DESC LIMIT 1")
+      .get() as DocRow | undefined
+  }
+
+  removeDocument(id: number): void {
+    this.db.prepare('DELETE FROM documents WHERE id = ?').run(id)
+  }
+
+  // ---- embeddings (hash-cached) ----
+
+  hasEmbedding(hash: string): boolean {
+    return this.db.prepare('SELECT 1 FROM embeddings WHERE hash = ?').get(hash) !== undefined
+  }
+
+  upsertEmbedding(hash: string, dim: number, vec: Float32Array): void {
+    this.db
+      .prepare('INSERT OR IGNORE INTO embeddings (hash, dim, vec) VALUES (?, ?, ?)')
+      .run(hash, dim, Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength))
+  }
+
+  // ---- chunks ----
+
+  insertChunks(docId: number, chunks: NewChunk[]): void {
+    const stmt = this.db.prepare(
+      'INSERT INTO chunks (doc_id, idx, section, text, hash) VALUES (?, ?, ?, ?, ?)',
+    )
+    const tx = this.db.transaction(() => {
+      for (const c of chunks) stmt.run(docId, c.idx, c.section, c.text, c.hash)
+    })
+    tx()
+  }
+
+  /** All chunks joined with their vectors + doc metadata (for search). */
+  chunkVecs(): ChunkVecRow[] {
+    const rows = this.db
+      .prepare(`
+        SELECT c.doc_id, c.idx, d.kind, d.title, c.section, c.text, c.hash, e.vec, e.dim
+        FROM chunks c
+        JOIN documents d ON d.id = c.doc_id
+        JOIN embeddings e ON e.hash = c.hash
+      `)
+      .all() as (Omit<ChunkVecRow, 'vec'> & { vec: Buffer; dim: number })[]
+    return rows.map((r) => ({
+      ...r,
+      vec: new Float32Array(r.vec.buffer, r.vec.byteOffset, r.vec.length / 4),
+    }))
+  }
+
+  // ---- gaps ----
+
+  insertGaps(jdId: number, rows: { requirement: string; status: string; bridge: string | null; score: number }[], analyzedAt: number): void {
+    const tx = this.db.transaction(() => {
+      this.db.prepare('DELETE FROM gaps WHERE jd_id = ?').run(jdId)
+      const stmt = this.db.prepare(
+        'INSERT INTO gaps (jd_id, requirement, status, bridge, score, analyzed_at) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      for (const r of rows) stmt.run(jdId, r.requirement, r.status, r.bridge, r.score, analyzedAt)
+    })
+    tx()
+  }
+
+  latestGaps(jdId: number): GapRow[] {
+    return this.db
+      .prepare('SELECT * FROM gaps WHERE jd_id = ? ORDER BY analyzed_at DESC, id')
+      .all(jdId) as GapRow[]
+  }
+
+  // ---- settings kv ----
+
+  getSetting(key: string): string | null {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined
+    return row ? row.value : null
+  }
+
+  setSetting(key: string, value: string): void {
+    this.db
+      .prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .run(key, value)
+  }
+
+  // ---- misc ----
+
+  stats(): { documents: number; chunks: number; embeddings: number } {
+    const q = (sql: string) => Number((this.db.prepare(sql).get() as { c: number }).c)
+    return {
+      documents: q('SELECT COUNT(*) AS c FROM documents'),
+      chunks: q('SELECT COUNT(*) AS c FROM chunks'),
+      embeddings: q('SELECT COUNT(*) AS c FROM embeddings'),
+    }
+  }
+
+  close(): void {
+    this.db.close()
+  }
+}

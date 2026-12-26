@@ -60,6 +60,11 @@ export class WhisperStt {
   }
   private cached: Resolved | null = null
 
+  /** Drop the cached config (call after a settings change). */
+  reload(): void {
+    this.cached = null
+  }
+
   /** Resolved config + availability. Cheap to call repeatedly. */
   info(): SttInfo {
     const r = this.load()

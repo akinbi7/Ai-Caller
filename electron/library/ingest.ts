@@ -1,0 +1,86 @@
+import { createHash } from 'node:crypto'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import type { DocKind } from '../../src/shared/ipc'
+import { chunkDocument } from './chunker'
+import type { Embedder } from './embedder'
+import type { LibraryDb } from './db'
+import { readDocument } from './readers'
+
+/**
+ * Ingestion pipeline: file -> text -> chunks -> hash-cached embeddings ->
+ * library store. The original file is copied into the library folder so the
+ * indexed source stays stable even if the original moves. Re-ingesting
+ * identical content reuses every embedding (hash cache); `replaceDocId`
+ * swaps a document out atomically-enough for a personal library.
+ */
+
+export interface IngestProgress {
+  phase: 'reading' | 'chunking' | 'embedding' | 'storing' | 'done' | 'error'
+  message?: string
+  done?: number
+  total?: number
+}
+
+export interface IngestResult {
+  docId: number
+  title: string
+  chunks: number
+  embedded: number
+  reused: number
+}
+
+function sanitizeName(name: string): string {
+  return name.replace(/[^A-Za-z0-9._-]+/g, '-').slice(-80)
+}
+
+export async function ingestFile(opts: {
+  db: LibraryDb
+  embedder: Embedder
+  libraryDir: string
+  filePath: string
+  kind: DocKind
+  replaceDocId?: number
+  onProgress?: (p: IngestProgress) => void
+}): Promise<IngestResult> {
+  const { db, embedder, libraryDir, filePath, kind, replaceDocId, onProgress } = opts
+  const base = path.basename(filePath)
+
+  onProgress?.({ phase: 'reading', message: base })
+  const { title, text } = await readDocument(filePath)
+  if (!text.trim()) throw new Error(`no text extracted from ${base}`)
+
+  onProgress?.({ phase: 'chunking', message: title })
+  const chunks = chunkDocument(text)
+  if (!chunks.length) throw new Error(`nothing to index in ${base}`)
+
+  onProgress?.({ phase: 'embedding', done: 0, total: chunks.length })
+  const missing = chunks.filter((c) => !db.hasEmbedding(c.hash))
+  if (missing.length) {
+    const vecs = await embedder.embed(missing.map((c) => c.text))
+    for (let i = 0; i < missing.length; i++) {
+      db.upsertEmbedding(missing[i].hash, embedder.dim, vecs[i])
+    }
+  }
+  onProgress?.({ phase: 'embedding', done: chunks.length, total: chunks.length })
+
+  onProgress?.({ phase: 'storing', message: title })
+  fs.mkdirSync(libraryDir, { recursive: true })
+  const storedPath = path.join(libraryDir, `${Date.now()}-${sanitizeName(base)}`)
+  fs.copyFileSync(filePath, storedPath)
+
+  const sha = createHash('sha256').update(text, 'utf8').digest('hex')
+  const docId = db.insertDocument(kind, title, filePath, storedPath, sha)
+  db.insertChunks(docId, chunks.map((c) => ({ idx: c.idx, section: c.section, text: c.text, hash: c.hash })))
+  if (replaceDocId != null && replaceDocId !== docId) db.removeDocument(replaceDocId)
+  if (kind === 'jd') db.setJdActive(docId)
+
+  onProgress?.({ phase: 'done', message: title })
+  return {
+    docId,
+    title,
+    chunks: chunks.length,
+    embedded: missing.length,
+    reused: chunks.length - missing.length,
+  }
+}
