@@ -1,0 +1,100 @@
+# M4 plan — ingestion, retrieval, gap analysis
+
+> Sketch approved before implementation. Local-only: no API keys, no cloud,
+> documents never leave the machine (consistent with M2/M3).
+
+## Goal
+
+Turn your documents (job description, resume, notes) into a local searchable
+library, and answer "which JD requirements am I exposed on?" — feeding the
+existing overlay gap panel and preparing context for the M5 answer engine.
+
+## Scope
+
+### In scope
+
+1. **Ingestion** — Add-document button in the overlay (native file dialog,
+   momentary and system-owned so stealth is not broken) + a library folder
+   (`<userData>/library`). Formats: `.md`/`.txt` first-class, `.pdf` via a
+   pure-JS extractor (decision point #2). Section-aware chunking
+   (~400–800 chars, heading metadata kept), embeddings **cached by content
+   hash** so re-ingesting is free and duplicates dedupe.
+2. **Storage** — `better-sqlite3`: documents / chunks / embeddings / profile /
+   gaps tables. Vector search = in-process cosine over the chunk table
+   (decision point #3 — the architecture doc originally pinned `sqlite-vec`,
+   but for a personal library of hundreds-to-thousands of chunks, brute force
+   is <5 ms per query and removes a fiddly native extension from the build;
+   the doc will be updated).
+3. **Embeddings** — local ONNX model via the existing `onnxruntime-node` + a
+   tokenizer lib (decision point #1). Same provisioning pattern as
+   Whisper/Silero: fetch script, gitignored binary, config/env override to
+   swap models.
+4. **Retrieval API** — `search(query, topK=6)` returning labelled chunks;
+   **profile card always prepended**. Exposed via IPC for M5 to consume; not
+   user-facing itself in M4.
+5. **Profile card** — `profile.md` (short career summary) stored and always
+   included in retrieval context. Read-only in M4 (edit the file; overlay
+   editor is M6/M7 polish).
+6. **Gap analysis (no LLM)** — heuristic JD-requirement extraction
+   (Requirements/Qualifications sections, bullet parsing) → embed each
+   requirement → similarity-match against resume/library chunks →
+   **matched / partial / missing** with a best-evidence "bridge" snippet.
+   Feeds the **existing** overlay gap panel via the already-defined
+   `gap:update` IPC — that UI was built in M1 and is currently dead; M4
+   brings it alive.
+7. **Docs + tests** — architecture M4 notes, README, brief tests (below).
+
+### Out of scope (deferred)
+
+- Question detection + answer generation (**M5**) — and note: since paid APIs
+  are not an option, M5's "LLM streaming" will also need to be local
+  (llama.cpp-class model). M4's similarity-based gap analysis is the no-LLM
+  version; M5 can upgrade "bridges" to generated advice.
+- `.docx` parsing, transcript-aware gap matching ("what the interviewer
+  probed"), onboarding flow (M7), overlay document editor.
+
+## Decision points
+
+1. **Embedding model**: **all-MiniLM-L6-v2** (384-dim, fast on CPU, proven for
+   small-library RAG) as default, **bge-small-en-v1.5** available as a
+   one-line swap — same swap philosophy as Whisper. Tokenizer via
+   `@huggingface/transformers` (MIT, uses our existing onnxruntime-node);
+   fallback if it misbehaves in Electron: `fastembed`.
+2. **PDF in M4**: **yes, include** (JDs are usually PDFs) via `pdf-parse`; if
+   its import quirk causes trouble, ship `.md`/`.txt` first and PDF follows
+   within the milestone.
+3. **Vector search**: **better-sqlite3 + brute-force cosine**, skip
+   `sqlite-vec` (doc updated accordingly). Revisit only if a library ever
+   exceeds ~50k chunks.
+4. **Gap thresholds**: start matched ≥ 0.55 / partial ≥ 0.35 cosine (tunable
+   constants, fixture-tested).
+
+## Risks
+
+- `better-sqlite3` native module on Electron 31 — prebuilds exist for its
+  ABI, but if not, node-gyp needs VS Build Tools. Mitigation: verify install
+  early; fallback is a JSON store (worse, but unblocks).
+- `@huggingface/transformers` is a sizable dep and pulls its own ORT
+  expectations — mitigated by it reusing onnxruntime-node in Node; worst case,
+  swap to `fastembed`.
+- Gap-analysis quality without an LLM is heuristic — acceptable for "exposure
+  radar"; M5 refines.
+- Embedding a full JD takes ~1–3 s on CPU — async with a status indicator, no
+  UX blocker.
+
+## Testing (brief)
+
+- Unit: chunker (headings, size bounds), gap classification thresholds on
+  fixture text, hash-cache dedupe.
+- One ingestion→retrieval smoke: embed a small fixture doc, query it, assert
+  the right chunk ranks top.
+- One live check: ingest a real JD + resume via the dialog, confirm the gap
+  panel populates.
+
+## Build order
+
+storage+search → embeddings+fetch script → ingestion+UI button → retrieval
+API → gap analysis+panel → docs/tests.
+
+First implementation step: verify `better-sqlite3` installs cleanly against
+Electron 31, since that is the riskiest assumption.
