@@ -40,7 +40,7 @@ if ($curlExit -ne 0) { throw "curl failed ($curlExit)" }
 if ((Get-Item $zip).Length -lt 1000000) { throw 'zip too small - likely an error page' }
 
 Write-Host 'extracting...'
-Expand-Archive -Path $zip -DestinationPath $dir -Force
+New-Item -ItemType Directory -Force -Path $dir | Out-Null; & "$env:SystemRoot\System32\tar.exe" -xf $zip -C $dir; if ($LASTEXITCODE -ne 0) { throw "extraction failed" }
 Remove-Item $zip -ErrorAction SilentlyContinue
 
 # Current release zips nest everything under Release\ and ship the CLI as
