@@ -1,0 +1,1 @@
+window.api.openSetup(); 'opening setup window'

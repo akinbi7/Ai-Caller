@@ -50,7 +50,7 @@ hotkey away from gone.
 | M4 | Ingestion + retrieval + profile card + gap analysis (local embeddings, SQLite) | ✅ done |
 | M5 | Answer engine (question detection + retrieval + streamed cue cards) | ✅ done |
 | M6 | Session lifecycle (start/pause/resume/end) + pause/resume hotkey | ✅ done |
-| M7 | Packaging + onboarding | planned |
+| M7 | Packaging + onboarding + publishing | ✅ done |
 
 ## Privacy & providers
 
@@ -154,12 +154,18 @@ npm run dist      :: portable x64 exe -> release\
 npm run build:win :: NSIS installer + portable exe
 ```
 
-The sidecar and the VAD model ship inside the package via electron-builder
-`extraResources`; the app resolves them at runtime in both dev and packaged
-layouts (`electron/audio/paths.ts`). Whisper binaries are **not** bundled yet
-(M7 scope): the packaged overlay warns and runs without transcripts until they
-are placed under the install's `resources\whisper\`. The embedding model is
-bundled when present at build time (run `npm run fetch:embedder` first).
+Everything the app needs ships inside the package via electron-builder
+`extraResources` — the AudioTap sidecar, the Silero VAD model, whisper.cpp
+(CLI + model), and the MiniLM embeddings — so the installed app runs **offline,
+out of the box** (~330 MB installer). Native modules (better-sqlite3,
+onnxruntime-node) are rebuilt for the Electron ABI and unpacked from the asar.
+The app resolves these at runtime in both dev and packaged layouts
+(`electron/audio/paths.ts`).
+
+**Releasing**: push a `v*` tag and `.github/workflows/release.yml` builds on
+windows-latest and publishes both installers to a GitHub Release. The app is
+**unsigned** (no code-signing certificate), so Windows SmartScreen shows a
+"Weak publisher" / "run anyway" prompt on first launch — that's expected.
 
 ## Hotkeys (defaults)
 

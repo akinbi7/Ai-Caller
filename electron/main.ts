@@ -578,6 +578,7 @@ function capabilities(): Capabilities {
     networkOnline: safeOnline(),
     sidecar: sidecarInfo(),
     stt: stt.info(),
+    vadReady: pipeline.vadReady,
     interviewerOnly: lib().getSetting('interviewerOnly') !== 'false',
   }
 }

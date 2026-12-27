@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { DocKind, GapsResult, LibProgress, LibraryDoc, SettingsState } from '../shared/ipc'
+import type { Capabilities, CloudSettings, DocKind, GapsResult, LibProgress, LibraryDoc, SettingsState } from '../shared/ipc'
 import CloudApiSettings from './CloudApiSettings'
 
 /**
@@ -9,7 +9,7 @@ import CloudApiSettings from './CloudApiSettings'
  * prep, closed before interviews.
  */
 
-type Section = 'cv' | 'jd' | 'gaps' | 'settings'
+type Section = 'start' | 'cv' | 'jd' | 'gaps' | 'settings'
 
 const KIND_LABEL: Record<DocKind, string> = {
   cv: 'CV',
@@ -21,10 +21,12 @@ const KIND_LABEL: Record<DocKind, string> = {
 const LANGUAGES = ['en', 'es', 'fr', 'de', 'pt', 'it', 'nl', 'pl', 'tr', 'zh', 'ja']
 
 export default function SetupApp() {
-  const [section, setSection] = useState<Section>('cv')
+  const [section, setSection] = useState<Section>('start')
   const [docs, setDocs] = useState<LibraryDoc[]>([])
   const [gaps, setGaps] = useState<GapsResult | null>(null)
   const [settings, setSettings] = useState<SettingsState | null>(null)
+  const [caps, setCaps] = useState<Capabilities | null>(null)
+  const [cloud, setCloud] = useState<CloudSettings | null>(null)
   const [progress, setProgress] = useState<LibProgress | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -32,14 +34,18 @@ export default function SetupApp() {
   const refresh = useMemo(
     () => async () => {
       try {
-        const [list, g, s] = await Promise.all([
+        const [list, g, s, c, cl] = await Promise.all([
           window.api.libList(),
           window.api.gapsGet(),
           window.api.settingsGet(),
+          window.api.capabilities(),
+          window.api.cloudSettingsGet(),
         ])
         setDocs(list)
         setGaps(g)
         setSettings(s)
+        setCaps(c)
+        setCloud(cl)
         setError(null)
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err))
@@ -84,6 +90,7 @@ export default function SetupApp() {
     <div className="setup-root">
       <nav className="setup-nav">
         <div className="setup-nav-title">LIBRARY</div>
+        {navBtn('start', '◉ Get started')}
         {navBtn('cv', '＋ Add CV')}
         {navBtn('jd', '＋ Add job description')}
         {navBtn('gaps', '◧ Skill gaps')}
@@ -113,6 +120,7 @@ export default function SetupApp() {
       <main className="setup-main">
         <header className="setup-header">
           <h1>
+            {section === 'start' && 'Get started'}
             {section === 'cv' && 'Add CV & documents'}
             {section === 'jd' && 'Add job description'}
             {section === 'gaps' && 'Skill gaps'}
@@ -128,6 +136,17 @@ export default function SetupApp() {
             {progress.total != null ? ` ${progress.done ?? 0}/${progress.total}` : ''}
             {progress.message ? ` — ${progress.message}` : ''}
           </div>
+        )}
+
+        {section === 'start' && (
+          <OnboardingView
+            cvCount={cvDocs.length}
+            jdCount={jds.length}
+            settings={settings}
+            caps={caps}
+            cloud={cloud}
+            onNav={setSection}
+          />
         )}
 
         {section === 'cv' && (
@@ -199,6 +218,124 @@ export default function SetupApp() {
           <SettingsView settings={settings} onChange={(patch) => void run(() => window.api.settingsSet(patch))} />
         )}
       </main>
+    </div>
+  )
+}
+
+function OnboardingView(props: {
+  cvCount: number
+  jdCount: number
+  settings: SettingsState | null
+  caps: Capabilities | null
+  cloud: CloudSettings | null
+  onNav: (s: Section) => void
+}) {
+  const { cvCount, jdCount, settings, caps, cloud, onNav } = props
+  const cloudDone = cloud ? [cloud.stt, cloud.embeddings, cloud.llm].some((c) => c.mode === 'cloud') : false
+  const embedReady = (settings?.embeddingModels.length ?? 0) > 0
+  const checks = caps
+    ? [
+        { label: 'Audio capture (sidecar)', ok: caps.sidecar.running },
+        { label: 'Voice detection (VAD)', ok: caps.vadReady },
+        { label: 'Speech-to-text (Whisper)', ok: caps.stt.available },
+        { label: 'Embeddings model', ok: embedReady },
+        { label: 'Interviewer audio device', ok: caps.loopbackDevicePresent },
+      ]
+    : []
+  const ready = checks.length > 0 && checks.every((c) => c.ok)
+  return (
+    <div className="onboard">
+      <div className="onboard-welcome">
+        <h2>Private interview copilot</h2>
+        <p className="setup-hint">
+          Listens only to the <strong>interviewer</strong>, detects their questions, and streams{' '}
+          <strong>cue-card answers</strong> grounded in your CV — in an overlay invisible to
+          screen share. Runs on-device by default; cloud APIs are optional. Your panic hotkey
+          (Ctrl+Shift+Space) hides everything instantly.
+        </p>
+      </div>
+
+      <div className="onboard-block">
+        <div className="onboard-block-title">Get set up</div>
+        <ChecklistItem
+          done={cvCount > 0}
+          label="Add your CV (plus optional notes / profile card)"
+          actionLabel="Add CV"
+          onClick={() => onNav('cv')}
+        />
+        <ChecklistItem
+          done={jdCount > 0}
+          label="Add a job description (drives gap analysis)"
+          actionLabel="Add JD"
+          onClick={() => onNav('jd')}
+        />
+        <ChecklistItem
+          done={cloudDone}
+          label="Connect a cloud provider (Groq, OpenAI, …)"
+          actionLabel="Settings"
+          onClick={() => onNav('settings')}
+          optional
+        />
+      </div>
+
+      <div className="onboard-block">
+        <div className="onboard-block-title">
+          System check
+          {caps && (
+            <span className={ready ? 'onboard-ready' : 'onboard-warn'}>
+              {ready ? '✓ ready' : 'incomplete'}
+            </span>
+          )}
+        </div>
+        {checks.length === 0 && <div className="setup-hint">Checking…</div>}
+        {checks.map((c) => (
+          <div className="onboard-check" key={c.label}>
+            <span className={c.ok ? 'onboard-ok' : 'onboard-bad'}>{c.ok ? '✓' : '✗'}</span>
+            <span>{c.label}</span>
+          </div>
+        ))}
+        {caps && !caps.stt.available && (
+          <div className="setup-hint">
+            Whisper unavailable: {caps.stt.reason ?? 'unknown'}. Run scripts\fetch-whisper.ps1.
+          </div>
+        )}
+        {caps && !embedReady && (
+          <div className="setup-hint">Embedding model missing — run scripts\fetch-embedder.ps1.</div>
+        )}
+      </div>
+
+      <div className="onboard-block">
+        <div className="onboard-block-title">How it works</div>
+        <p className="setup-hint">
+          Start a session from the overlay. The <strong>THEM</strong> dot lights up when the
+          interviewer speaks; when they ask a real question, a cue-card answer streams in.
+          Pause/resume with Ctrl+Alt+P.
+        </p>
+      </div>
+    </div>
+  )
+}
+
+function ChecklistItem(props: {
+  done: boolean
+  label: string
+  actionLabel: string
+  onClick: () => void
+  optional?: boolean
+}) {
+  const { done, label, actionLabel, onClick, optional } = props
+  return (
+    <div className="onboard-item">
+      <span className={done ? 'onboard-ok' : 'onboard-todo'}>{done ? '✓' : '○'}</span>
+      <span className="onboard-item-label">
+        {label}
+        {optional && <em className="onboard-optional">optional</em>}
+      </span>
+      {!done && (
+        <button className="setup-btn small" onClick={onClick}>
+          {actionLabel}
+        </button>
+      )}
     </div>
   )
 }

@@ -46,6 +46,8 @@ export interface Capabilities {
   sidecar: SidecarInfo
   /** Local STT (whisper.cpp) status */
   stt: SttInfo
+  /** Voice detection (Silero VAD) model loaded and ready */
+  vadReady: boolean
   /** Interviewer-only mode: the candidate's mic is not captured/transcribed. */
   interviewerOnly: boolean
 }
