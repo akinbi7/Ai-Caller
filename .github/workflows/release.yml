@@ -23,7 +23,14 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        # --ignore-scripts: skip native-module builds for Node. better-sqlite3
+        # has no prebuild for this Node and the runner's VS is too new for
+        # Node 20's node-gyp — and it is not needed anyway: electron-builder
+        # rebuilds native deps for the Electron ABI from prebuilds (no compile).
+        # Also skips Electron's ~100MB binary download (electron-builder fetches
+        # its own) and esbuild's postinstall (its platform binary arrives via
+        # optionalDependencies, so vite/esbuild still work).
+        run: npm ci --ignore-scripts
 
       # Models are gitignored; fetch them so extraResources can bundle them.
       - name: Fetch whisper (STT)
