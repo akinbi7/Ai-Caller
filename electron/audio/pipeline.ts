@@ -7,13 +7,18 @@ import { VadEngine, type VadEvent } from './vad'
 /**
  * M2 audio pipeline: AudioTap sidecar -> named pipe -> Silero VAD.
  *
+ * M6 lifecycle: the pipe connection is prepared once at launch (VAD loaded,
+ * sidecar connected), but frame streaming is GATED by the session — it only
+ * runs while `setCapturing(true)` (session 'live'). Pause/end stop streaming
+ * without tearing down the connection, so resume is instant; the capture gate
+ * is re-applied automatically on (re)connect.
+ *
  * Emits:
  *  - 'state'  (VadState)          on speech_start/speech_end transitions
- *  - 'status' (PipelineStatus)    pipe liveness for the overlay tag
+ *  - 'status' (PipelineStatus)    'listening' while capturing, else 'stopped'
  *
  * Privacy: everything stays in this process. No audio is written to disk and
- * nothing leaves the machine — STT is M3 and will require the user's own
- * keys, entered at onboarding via safeStorage, never in code.
+ * nothing leaves the machine.
  */
 
 const RECONNECT_DELAYS_MS = [500, 1000, 2000, 5000]
@@ -22,7 +27,9 @@ export class AudioPipeline extends EventEmitter {
   private vad: VadEngine | null = null
   private client: AudioPipeClient | null = null
   private speaking: VadState = { them: false, me: false }
-  private running = false
+  private prepared = false
+  private capturing = false
+  private connected = false
   private attempt = 0
   private reconnectTimer: NodeJS.Timeout | null = null
   /** Interviewer-only: ignore the candidate's mic ("me") frames entirely. */
@@ -36,10 +43,14 @@ export class AudioPipeline extends EventEmitter {
     return this.vad?.ready ?? false
   }
 
-  /** Idempotent. Loads the VAD model, then connects to the sidecar pipe. */
-  async start(modelPath: string): Promise<void> {
-    if (this.running) return
-    this.running = true
+  get isCapturing(): boolean {
+    return this.capturing
+  }
+
+  /** Idempotent. Loads the VAD model and connects the sidecar. Capture stays off. */
+  async prepare(modelPath: string): Promise<void> {
+    if (this.prepared) return
+    this.prepared = true
     if (!this.vad) {
       this.vad = new VadEngine(modelPath)
       await this.vad.init()
@@ -50,17 +61,39 @@ export class AudioPipeline extends EventEmitter {
     this.connect()
   }
 
+  /** Gate frame streaming. Session 'live' -> true; idle/paused/ended -> false. */
+  setCapturing(on: boolean): void {
+    this.capturing = on
+    if (!this.connected) {
+      this.setStatus('stopped') // re-applied on (re)connect
+      return
+    }
+    try {
+      this.client?.send({ cmd: on ? 'start' : 'stop' })
+    } catch {
+      /* client gone; reconnect re-applies */
+    }
+    this.setStatus(on ? 'listening' : 'stopped')
+    console.log(`[pipeline] capturing=${on}`)
+  }
+
   private connect(): void {
-    if (!this.running) return
+    if (!this.prepared) return
     spawnSidecar() // idempotent: restarts the sidecar if it died
     const client = new AudioPipeClient(SIDECAR_PIPE)
     this.client = client
 
     client.on('connected', () => {
       this.attempt = 0
-      client.send({ cmd: 'start' })
-      this.setStatus('listening')
-      console.log('[pipeline] pipe connected; capture started')
+      this.connected = true
+      // Re-apply the capture gate on (re)connect.
+      if (this.capturing) {
+        client.send({ cmd: 'start' })
+        this.setStatus('listening')
+      } else {
+        this.setStatus('stopped')
+      }
+      console.log(`[pipeline] pipe connected; capturing=${this.capturing}`)
     })
 
     client.on('frame', (f: AudioFrame) => {
@@ -81,8 +114,11 @@ export class AudioPipeline extends EventEmitter {
       }
     })
 
-    client.on('disconnected', () => this.scheduleReconnect())
-    client.on('error', (err: Error) => {
+    client.on('disconnected', () => {
+      this.connected = false
+      this.scheduleReconnect()
+    })
+    client.on('error', (err) => {
       // ENOENT while the sidecar is still extracting its bundle is normal at
       // startup; 'close' follows and drives the backoff reconnect.
       console.error('[pipeline] pipe error:', err.message)
@@ -92,7 +128,7 @@ export class AudioPipeline extends EventEmitter {
   }
 
   private scheduleReconnect(): void {
-    if (!this.running || this.reconnectTimer) return
+    if (!this.prepared || this.reconnectTimer) return
     const delay = RECONNECT_DELAYS_MS[Math.min(this.attempt, RECONNECT_DELAYS_MS.length - 1)]
     this.attempt++
     this.setStatus('reconnecting')
@@ -126,9 +162,10 @@ export class AudioPipeline extends EventEmitter {
     this.emit('status', s)
   }
 
-  /** Stop capture + disconnect. The sidecar process stays alive for reuse. */
-  stop(): void {
-    this.running = false
+  /** Full teardown (app quit): stop streaming, disconnect, dispose VAD, kill sidecar. */
+  dispose(): void {
+    this.capturing = false
+    this.prepared = false
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
@@ -140,17 +177,13 @@ export class AudioPipeline extends EventEmitter {
     }
     this.client?.close()
     this.client = null
+    this.connected = false
     this.speaking = { them: false, me: false }
     this.emit('state', { ...this.speaking })
     this.setStatus('stopped')
-    console.log('[pipeline] stopped')
-  }
-
-  /** Full teardown: pipeline + VAD session + sidecar process. */
-  dispose(): void {
-    this.stop()
     this.vad?.dispose()
     this.vad = null
     killSidecar()
+    console.log('[pipeline] disposed')
   }
 }

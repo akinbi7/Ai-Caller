@@ -13,8 +13,9 @@ hotkey away from gone.
 
 - Taps the **interviewer's audio** (WASAPI loopback on the default render device)
   via a small .NET sidecar (`AudioTap.exe`) that streams 16 kHz mono frames over a
-  named pipe. **Interviewer-only by default** — your own mic is not captured (the
-  sidecar never opens it); an optional setting re-enables it.
+  named pipe. **Session-gated** — capture only runs while a session is started
+  (start / pause / resume / end), so nothing is heard between interviews.
+  **Interviewer-only** — your own mic is never opened.
 - Runs **voice activity detection locally** (Silero VAD on onnxruntime-node):
   400 ms endpointing, 500 ms pre-roll so sentence onsets aren't clipped.
 - Transcribes the interviewer **locally** with whisper.cpp (`tiny.en` by default):
@@ -48,7 +49,7 @@ hotkey away from gone.
 | M3 | STT + transcript + reconnect (local whisper.cpp, no API keys) | ✅ done |
 | M4 | Ingestion + retrieval + profile card + gap analysis (local embeddings, SQLite) | ✅ done |
 | M5 | Answer engine (question detection + retrieval + streamed cue cards) | ✅ done |
-| M6 | Hotkeys, lifecycle, export, cost meter | planned |
+| M6 | Session lifecycle (start/pause/resume/end) + pause/resume hotkey | ✅ done |
 | M7 | Packaging + onboarding | planned |
 
 ## Privacy & providers
@@ -166,6 +167,7 @@ bundled when present at build time (run `npm run fetch:embedder` first).
 |---|---|
 | `Ctrl+Shift+Space` | Panic — hide overlay instantly |
 | `Ctrl+Shift+X` | Toggle click-through mode |
+| `Ctrl+Alt+P` | Pause / resume the session |
 
 ## Content-protection caveats
 

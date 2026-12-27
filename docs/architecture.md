@@ -222,6 +222,27 @@ and the M4 library (retrieval). All logic lives in `electron/answer/`.
   pipeline's live events could fire before the renderer subscribed — which left
   the status tag stuck on "stopped".
 
+## M6 notes (session lifecycle + hotkey)
+
+M6 gates capture behind an explicit session so the copilot only listens during a
+real interview — replacing the always-on demo behavior where ambient audio got
+transcribed and answered.
+
+- **State machine** (`idle → live → paused → ended`) in `electron/main.ts`;
+  capture and answering are active only in `live`. A fresh launch is `idle`
+  (nothing captured) until a session is started.
+- **Pipeline split**: `prepare()` (load VAD + connect the sidecar, at launch) vs
+  `setCapturing()` (start/stop frame streaming). The pipe connection persists
+  across pause/resume so resuming is instant, and the capture gate is re-applied
+  automatically on reconnect.
+- **IPC**: `session:start/pause/resume/end/get` + a `session:state` push event.
+  A new session clears the (ephemeral, never-persisted) transcript.
+- **Overlay**: a session bar (state dot + Start/Pause/Resume/End) plus a
+  pause/resume hotkey (`Ctrl+Alt+P`, chosen to avoid VS Code's Ctrl+Shift+P).
+  The renderer pulls session state on mount — the same race fix as the pipetag.
+- **Scope narrowed by the user**: export and the cost meter were dropped as
+  unnecessary, so M6 is lifecycle + hotkey only.
+
 ## Stealth constraints (non-negotiable, enforced in `electron/main.ts`)
 
 1. `win.setContentProtection(true)` on create and re-asserted on show.
@@ -240,5 +261,5 @@ and the M4 library (retrieval). All logic lives in `electron/answer/`.
 3. M3 — STT + transcript + reconnect ✅ (2026-12-25, local whisper.cpp — no cloud APIs)
 4. M4 — ingestion + retrieval + profile card + gap analysis ✅ (2026-12-26, local MiniLM embeddings + SQLite + setup window)
 5. M5 — answer engine ✅ (2026-12-27, question detection + retrieval + streamed cue cards; cloud LLM verified on Groq)
-6. M6 — hotkeys, lifecycle, export, cost meter
+6. M6 — session lifecycle + pause/resume hotkey ✅ (2026-12-27; export + cost meter dropped by user)
 7. M7 — packaging + onboarding

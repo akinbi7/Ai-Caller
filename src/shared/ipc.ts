@@ -19,6 +19,9 @@ export interface VadState {
 /** Audio pipeline liveness (sidecar pipe + VAD) */
 export type PipelineStatus = 'listening' | 'reconnecting' | 'offline' | 'stopped'
 
+/** M6 session lifecycle: capture + answering happen only in 'live'. */
+export type SessionState = 'idle' | 'live' | 'paused' | 'ended'
+
 /** Local speech-to-text (whisper.cpp) availability + resolved paths */
 export interface SttInfo {
   available: boolean
@@ -169,9 +172,12 @@ export interface RendererApi {
   showOverlay(): Promise<boolean>
   setOpacity(v: number): Promise<void>
   setClickThrough(on: boolean): Promise<boolean>
-  /** session lifecycle (wired in M6) */
-  startSession(): Promise<void>
-  endSession(): Promise<void>
+  /** M6 session lifecycle — capture/answering active only in 'live' */
+  sessionStart(): Promise<SessionState>
+  sessionPause(): Promise<SessionState>
+  sessionResume(): Promise<SessionState>
+  sessionEnd(): Promise<SessionState>
+  sessionGet(): Promise<SessionState>
   answerNow(): Promise<void>
   answerShorter(): Promise<void>
   answerExpand(): Promise<void>
@@ -214,6 +220,7 @@ export interface MainEvents {
   'gap:update': (gap: GapItem[]) => void
   'vad:state': (state: VadState) => void
   'pipeline:status': (status: PipelineStatus) => void
+  'session:state': (state: SessionState) => void
   'lib:progress': (p: LibProgress) => void
   'lib:changed': () => void
 }

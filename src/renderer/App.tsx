@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AnswerCard, Capabilities, ConnStatus, GapItem, PipelineStatus, TranscriptLine, VadState } from '../shared/ipc'
+import type { AnswerCard, Capabilities, ConnStatus, GapItem, PipelineStatus, SessionState, TranscriptLine, VadState } from '../shared/ipc'
 import SetupApp from './SetupApp'
 
 /**
@@ -18,6 +18,7 @@ function OverlayApp() {
   const [visible, setVisible] = useState(false)
   const [vad, setVad] = useState<VadState>({ them: false, me: false })
   const [pipeStatus, setPipeStatus] = useState<PipelineStatus>('stopped')
+  const [session, setSession] = useState<SessionState>('idle')
   const transcriptRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -36,6 +37,7 @@ function OverlayApp() {
     window.on('overlay:clickthrough', setClickThrough)
     window.on('vad:state', setVad)
     window.on('pipeline:status', setPipeStatus)
+    window.on('session:state', setSession)
     // Pull current state now that listeners are registered — main's
     // did-finish-load resync can fire before this effect subscribes, which
     // would otherwise leave the pipetag stuck on its default 'stopped'.
@@ -44,6 +46,7 @@ function OverlayApp() {
       setVad(s.vadState)
       if (s.transcript.length) setLines(s.transcript)
     })
+    void window.api.sessionGet().then(setSession)
   }, [])
 
   // Auto-follow transcript.
@@ -75,6 +78,38 @@ function OverlayApp() {
         >
           {clickThrough ? '⇱' : '⇱'}
         </button>
+      </div>
+
+      {/* M6: session lifecycle — capture + answering only while LIVE */}
+      <div className="sessionbar">
+        <span className={`sessiondot ${session}`} />
+        <span className="sessionlabel">{sessionLabel(session)}</span>
+        <span className="sessionspacer" />
+        {(session === 'idle' || session === 'ended') && (
+          <button className="sessionbtn" onClick={() => void window.api.sessionStart()}>
+            ▶ Start
+          </button>
+        )}
+        {session === 'live' && (
+          <>
+            <button className="sessionbtn" onClick={() => void window.api.sessionPause()}>
+              ⏸ Pause
+            </button>
+            <button className="sessionbtn" onClick={() => void window.api.sessionEnd()}>
+              ■ End
+          </button>
+          </>
+        )}
+        {session === 'paused' && (
+          <>
+            <button className="sessionbtn" onClick={() => void window.api.sessionResume()}>
+              ▶ Resume
+            </button>
+            <button className="sessionbtn" onClick={() => void window.api.sessionEnd()}>
+              ■ End
+            </button>
+          </>
+        )}
       </div>
 
       {/* M2: live voice-activity indicators */}
@@ -174,7 +209,7 @@ function OverlayApp() {
             }}
           />
         </label>
-        <span className="hint">Ctrl+Shift+Space: panic hide</span>
+        <span className="hint">Ctrl+Shift+Space panic · Ctrl+Alt+P pause/resume</span>
       </div>
     </div>
   )
@@ -186,6 +221,19 @@ const APP_TITLE_PLACEHOLDER = 'Meeting Notes'
 export default function App() {
   const isSetup = new URLSearchParams(window.location.search).get('win') === 'setup'
   return isSetup ? <SetupApp /> : <OverlayApp />
+}
+
+function sessionLabel(s: SessionState): string {
+  switch (s) {
+    case 'live':
+      return 'LIVE — listening'
+    case 'paused':
+      return 'Paused'
+    case 'ended':
+      return 'Ended'
+    default:
+      return 'Idle — not listening'
+  }
 }
 
 function pipelineLabel(s: PipelineStatus): string {

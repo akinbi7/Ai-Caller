@@ -12,6 +12,7 @@ import type {
   LibraryDoc,
   PipelineStatus,
   ProviderConfig,
+  SessionState,
   SettingsState,
   TranscriptLine,
   VadState,
@@ -82,13 +83,13 @@ pipeline.on('status', (s: PipelineStatus) => {
   overlay?.webContents.send('pipeline:status', s)
 })
 
-async function startPipeline(): Promise<void> {
+async function preparePipeline(): Promise<void> {
   const modelPath = resolveBundledResource('models', 'silero_vad_16k_sequence.onnx')
   try {
-    await pipeline.start(modelPath)
-    console.log(`[pipeline] started (model: ${modelPath})`)
+    await pipeline.prepare(modelPath)
+    console.log(`[pipeline] prepared (model: ${modelPath}); capture gated by session`)
   } catch (err) {
-    console.error('[pipeline] failed to start:', err instanceof Error ? err.message : err)
+    console.error('[pipeline] failed to prepare:', err instanceof Error ? err.message : err)
   }
 }
 
@@ -175,7 +176,7 @@ function onThemUtterance(text: string): void {
     const q = pendingThem.slice(-3).join(' ')
     pendingThem = []
     const verdict = evaluateUtterance(q)
-    if (verdict.answer && engine) {
+    if (verdict.answer && engine && sessionState === 'live') {
       lastQuestion = verdict.question
       void engine.answer(verdict.question, 'auto')
     }
@@ -190,6 +191,44 @@ pipeline.on('vad-event', (ev: VadEvent) => {
     if (ev.source === 'them') onThemUtterance(text)
   })
 })
+
+// ---- M6 session lifecycle (capture + answering gated by session state) ----
+let sessionState: SessionState = 'idle'
+
+function broadcastSession(): void {
+  overlay?.webContents.send('session:state', sessionState)
+}
+
+function clearTranscript(): void {
+  transcript.length = 0
+  overlay?.webContents.send('transcript:update', [])
+}
+
+function stopAnswerDebounce(): void {
+  if (answerTimer) {
+    clearTimeout(answerTimer)
+    answerTimer = null
+  }
+  pendingThem = []
+}
+
+/** Transition the session and gate capture. A new session clears the transcript. */
+function setSession(next: SessionState, opts: { newSession?: boolean } = {}): SessionState {
+  const prev = sessionState
+  sessionState = next
+  if (opts.newSession) clearTranscript()
+  if (next !== 'live') stopAnswerDebounce()
+  pipeline.setCapturing(next === 'live')
+  broadcastSession()
+  console.log(`[session] ${prev} -> ${next}`)
+  return sessionState
+}
+
+/** Hotkey: toggle pause/resume during a live session (no-op when idle/ended). */
+function toggleSessionPause(): void {
+  if (sessionState === 'live') setSession('paused')
+  else if (sessionState === 'paused') setSession('live')
+}
 
 // ---- M4 library service (documents, embeddings, gaps, setup window) ----
 const LIBRARY_EMBEDDING_DEFAULT = 'all-MiniLM-L6-v2'
@@ -435,6 +474,7 @@ function openSetupWindow(): void {
 const HOTKEYS = {
   panic: 'Ctrl+Shift+Space',
   clickThrough: 'Ctrl+Shift+X',
+  sessionToggle: 'Ctrl+Alt+P',
 } as const
 
 function createOverlay(): BrowserWindow {
@@ -543,9 +583,9 @@ function capabilities(): Capabilities {
 }
 
 app.whenReady().then(() => {
-  // M2: start local capture + voice detection immediately. Nothing is
-  // recorded to disk and nothing leaves the machine (STT is M3, user keys).
-  void startPipeline()
+  // M2/M6: prepare the audio pipeline (VAD + sidecar connection) but do NOT
+  // capture — capture is gated by the session lifecycle (starts idle).
+  void preparePipeline()
 
   // M5: answer engine (auto-answers detected interviewer questions).
   engine = new AnswerEngine({
@@ -561,7 +601,10 @@ app.whenReady().then(() => {
 
   const okPanic = globalShortcut.register(HOTKEYS.panic, hideOverlay)
   const okClick = globalShortcut.register(HOTKEYS.clickThrough, () => setClickThrough(!clickThrough))
-  console.log(`[hotkeys] panic(${HOTKEYS.panic})=${okPanic} clickThrough(${HOTKEYS.clickThrough})=${okClick}`)
+  const okSession = globalShortcut.register(HOTKEYS.sessionToggle, toggleSessionPause)
+  console.log(
+    `[hotkeys] panic(${HOTKEYS.panic})=${okPanic} clickThrough(${HOTKEYS.clickThrough})=${okClick} sessionToggle(${HOTKEYS.sessionToggle})=${okSession}`,
+  )
 
   ipcMain.handle('sys:capabilities', (): Capabilities => capabilities())
   // Pull-on-mount state (renderer asks after subscribing; fixes the resync race).
@@ -583,15 +626,12 @@ app.whenReady().then(() => {
   })
   ipcMain.handle('overlay:set-clickthrough', (_e, on: boolean): boolean => setClickThrough(on))
 
-  // Session controls (M2): start/stop the local audio pipeline.
-  ipcMain.handle('session:start', () => {
-    void startPipeline()
-    return undefined
-  })
-  ipcMain.handle('session:end', () => {
-    pipeline.stop()
-    return undefined
-  })
+  // Session lifecycle (M6): capture + answering active only while 'live'.
+  ipcMain.handle('session:start', () => setSession('live', { newSession: true }))
+  ipcMain.handle('session:pause', () => setSession('paused'))
+  ipcMain.handle('session:resume', () => setSession('live'))
+  ipcMain.handle('session:end', () => setSession('ended'))
+  ipcMain.handle('session:get', () => sessionState)
 
   // Answer IPC (M5): auto-answer is primary; these refine the last question.
   ipcMain.handle('answer:now', () => {
