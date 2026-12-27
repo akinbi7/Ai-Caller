@@ -61,8 +61,21 @@ jobs:
           Write-Host 'DIAG-C OK: model reachable'
 
       # Models are gitignored; fetch them so extraResources can bundle them.
+      # Run the script as a child process and, on failure, surface its captured
+      # output as an ::error:: annotation (readable via the API) so the CI
+      # failure is diagnosable without opening the log UI.
       - name: Fetch whisper (STT)
-        run: npm run fetch:whisper
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $log = & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch-whisper.ps1 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $flat = ($log -replace "\s+", " ").Trim()
+            Write-Host "::error::fetch-whisper failed (exit $code): $flat"
+            exit $code
+          }
+          Write-Host 'fetch-whisper OK'
 
       - name: Fetch embeddings model
         run: npm run fetch:embedder
