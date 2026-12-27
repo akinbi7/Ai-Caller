@@ -25,57 +25,16 @@ jobs:
       - name: Install dependencies
         # --ignore-scripts: skip native-module builds for Node. better-sqlite3
         # has no prebuild for this Node and the runner's VS is too new for
-        # Node 20's node-gyp — and it is not needed anyway: electron-builder
+        # the bundled node-gyp — and it is not needed anyway: electron-builder
         # rebuilds native deps for the Electron ABI from prebuilds (no compile).
         # Also skips Electron's ~100MB binary download (electron-builder fetches
         # its own) and esbuild's postinstall (its platform binary arrives via
         # optionalDependencies, so vite/esbuild still work).
         run: npm ci --ignore-scripts
 
-      # --- TEMP diagnostics for the fetch:whisper CI failure (remove once found) ---
-      - name: DIAG-A whisper zip download
-        shell: powershell
-        run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'diag-w.zip'
-          curl.exe -sS -f -L --connect-timeout 30 --retry 3 -o $zip 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip'
-          if ($LASTEXITCODE -ne 0) { Write-Host "DIAG-A FAIL: curl exit $LASTEXITCODE"; exit 1 }
-          if (-not (Test-Path $zip) -or (Get-Item $zip).Length -lt 1000000) { Write-Host 'DIAG-A FAIL: zip missing/too small'; exit 1 }
-          Write-Host "DIAG-A OK: $((Get-Item $zip).Length) bytes"
-
-      - name: DIAG-B whisper zip extract + layout
-        shell: powershell
-        run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'diag-w.zip'
-          $ext = Join-Path $env:RUNNER_TEMP 'diag-wext'
-          Expand-Archive -Path $zip -DestinationPath $ext -Force
-          Get-ChildItem $ext -Recurse -File | Select-Object -First 12 -ExpandProperty FullName
-          if (Test-Path (Join-Path $ext 'Release\whisper-cli.exe')) { Write-Host 'DIAG-B OK: layout=Release' }
-          elseif (Test-Path (Join-Path $ext 'whisper-cli.exe')) { Write-Host 'DIAG-B OK: layout=flat' }
-          else { Write-Host 'DIAG-B FAIL: whisper-cli.exe not found'; exit 1 }
-
-      - name: DIAG-C whisper model reachable
-        shell: powershell
-        run: |
-          curl.exe -sS -f -L --connect-timeout 30 --retry 3 -r 0-4095 -o NUL 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin'
-          if ($LASTEXITCODE -ne 0) { Write-Host "DIAG-C FAIL: curl exit $LASTEXITCODE"; exit 1 }
-          Write-Host 'DIAG-C OK: model reachable'
-
       # Models are gitignored; fetch them so extraResources can bundle them.
-      # Run the script as a child process and, on failure, surface its captured
-      # output as an ::error:: annotation (readable via the API) so the CI
-      # failure is diagnosable without opening the log UI.
       - name: Fetch whisper (STT)
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $log = & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch-whisper.ps1 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            $flat = ($log -replace "\s+", " ").Trim()
-            Write-Host "::error::fetch-whisper failed (exit $code): $flat"
-            exit $code
-          }
-          Write-Host 'fetch-whisper OK'
+        run: npm run fetch:whisper
 
       - name: Fetch embeddings model
         run: npm run fetch:embedder
