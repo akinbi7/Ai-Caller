@@ -36,6 +36,14 @@ function OverlayApp() {
     window.on('overlay:clickthrough', setClickThrough)
     window.on('vad:state', setVad)
     window.on('pipeline:status', setPipeStatus)
+    // Pull current state now that listeners are registered — main's
+    // did-finish-load resync can fire before this effect subscribes, which
+    // would otherwise leave the pipetag stuck on its default 'stopped'.
+    void window.api.getState().then((s) => {
+      setPipeStatus(s.pipelineStatus)
+      setVad(s.vadState)
+      if (s.transcript.length) setLines(s.transcript)
+    })
   }, [])
 
   // Auto-follow transcript.
@@ -78,13 +86,15 @@ function OverlayApp() {
           <span className="dot" />
           THEM
         </span>
-        <span
-          className={`vadind me ${vad.me ? 'on' : ''}`}
-          title="Your microphone"
-        >
-          <span className="dot" />
-          YOU
-        </span>
+        {caps?.interviewerOnly === false && (
+          <span
+            className={`vadind me ${vad.me ? 'on' : ''}`}
+            title="Your microphone"
+          >
+            <span className="dot" />
+            YOU
+          </span>
+        )}
         <span className={`pipetag ${pipeStatus}`}>{pipelineLabel(pipeStatus)}</span>
       </div>
 

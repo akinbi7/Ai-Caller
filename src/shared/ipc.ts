@@ -43,6 +43,8 @@ export interface Capabilities {
   sidecar: SidecarInfo
   /** Local STT (whisper.cpp) status */
   stt: SttInfo
+  /** Interviewer-only mode: the candidate's mic is not captured/transcribed. */
+  interviewerOnly: boolean
 }
 
 export type TranscriptSource = 'them' | 'me'
@@ -156,6 +158,13 @@ export interface AnswerCard {
 /** Renderer -> main */
 export interface RendererApi {
   capabilities(): Promise<Capabilities>
+  /** Pull current pipeline/VAD/transcript state on mount (fixes the push race
+   *  where main's did-finish-load resync fires before the renderer subscribes). */
+  getState(): Promise<{
+    pipelineStatus: PipelineStatus
+    vadState: VadState
+    transcript: TranscriptLine[]
+  }>
   hideOverlay(): Promise<boolean>
   showOverlay(): Promise<boolean>
   setOpacity(v: number): Promise<void>
@@ -167,6 +176,8 @@ export interface RendererApi {
   answerShorter(): Promise<void>
   answerExpand(): Promise<void>
   setAnswerMode(mode: 'auto' | 'manual'): Promise<void>
+  /** Dev/test hook: answer a specific question directly (bypasses audio detection). */
+  answerDebug(q: string): Promise<void>
   /** M4 library + setup window */
   libList(): Promise<LibraryDoc[]>
   /** opens the native file dialog and ingests the chosen files */

@@ -40,7 +40,7 @@ const timer = setTimeout(() => {
   process.exit(1)
 }, 10000)
 
-ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: expr, returnByValue: true } }))
+ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: expr, returnByValue: true, awaitPromise: true } }))
 ws.onmessage = (ev) => {
   const msg = JSON.parse(ev.data)
   if (msg.id !== 1) return

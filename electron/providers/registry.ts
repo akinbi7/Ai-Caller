@@ -39,6 +39,22 @@ export const PRESET_PROVIDERS: ProviderConfig[] = [
     preset: true,
   },
   {
+    id: 'nvidia',
+    kind: 'openai-compatible',
+    label: 'NVIDIA NIM',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    defaultModel: 'meta/llama-3.1-8b-instruct',
+    preset: true,
+ },
+  {
+    id: 'llama-server',
+    kind: 'openai-compatible',
+    label: 'llama.cpp server (local)',
+    baseUrl: 'http://localhost:8080/v1',
+    defaultModel: 'local-model',
+    preset: true,
+  },
+  {
     id: 'anthropic',
     kind: 'openai-compatible',
     label: 'Anthropic (OpenAI-compat)',

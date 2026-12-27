@@ -29,6 +29,8 @@ import { ingestFile } from './library/ingest'
 import { buildWav } from './audio/wav'
 import { ProviderService } from './providers/service'
 import type { ProviderClient } from './providers/types'
+import { AnswerEngine } from './answer/engine'
+import { evaluateUtterance } from './answer/detect'
 
 /**
  * Open Ai caller — main process.
@@ -139,10 +141,53 @@ async function transcribeUtterance(source: 'them' | 'me', pcm: Int16Array): Prom
   return stt.transcribe(source, pcm)
 }
 
+// ---- M5 answer engine (auto-answer detected interviewer questions) ----
+let engine: AnswerEngine | null = null
+let lastQuestion = ''
+let pendingThem: string[] = []
+let answerTimer: NodeJS.Timeout | null = null
+
+function getJdText(): string {
+  const d = lib()
+  const jd = d.getActiveJd() ?? d.latestJd()
+  if (!jd) return ''
+  return d
+    .chunkVecs()
+    .filter((c) => c.doc_id === jd.id)
+    .sort((a, b) => a.idx - b.idx)
+    .map((c) => c.text)
+    .join('\n')
+}
+
+/**
+ * Debounced auto-answer: buffer recent interviewer utterances; once they stop
+ * talking for ~1.2s, evaluate the combined text and, if it's a genuine
+ * question, answer it. The debounce lets multi-utterance questions combine
+ * and avoids firing mid-sentence.
+ */
+function onThemUtterance(text: string): void {
+  pendingThem.push(text)
+  if (pendingThem.length > 5) pendingThem.shift()
+  if (!evaluateUtterance(pendingThem.slice(-3).join(' ')).answer) return
+  if (answerTimer) clearTimeout(answerTimer)
+  answerTimer = setTimeout(() => {
+    answerTimer = null
+    const q = pendingThem.slice(-3).join(' ')
+    pendingThem = []
+    const verdict = evaluateUtterance(q)
+    if (verdict.answer && engine) {
+      lastQuestion = verdict.question
+      void engine.answer(verdict.question, 'auto')
+    }
+  }, 1200)
+}
+
 pipeline.on('vad-event', (ev: VadEvent) => {
   if (ev.type !== 'speech_end' || ev.pcm.length === 0) return
   void transcribeUtterance(ev.source, ev.pcm).then((text) => {
-    if (text) appendTranscript(ev.source, text)
+    if (!text) return
+    appendTranscript(ev.source, text)
+    if (ev.source === 'them') onThemUtterance(text)
   })
 })
 
@@ -493,6 +538,7 @@ function capabilities(): Capabilities {
     networkOnline: safeOnline(),
     sidecar: sidecarInfo(),
     stt: stt.info(),
+    interviewerOnly: lib().getSetting('interviewerOnly') !== 'false',
   }
 }
 
@@ -501,11 +547,29 @@ app.whenReady().then(() => {
   // recorded to disk and nothing leaves the machine (STT is M3, user keys).
   void startPipeline()
 
+  // M5: answer engine (auto-answers detected interviewer questions).
+  engine = new AnswerEngine({
+    db: lib(),
+    getEmbedder,
+    providers: providers(),
+    getTranscript: () => transcript,
+    getJdText,
+    emit: (card) => {
+      overlay?.webContents.send(card.done ? 'answer:done' : 'answer:delta', card)
+    },
+  })
+
   const okPanic = globalShortcut.register(HOTKEYS.panic, hideOverlay)
   const okClick = globalShortcut.register(HOTKEYS.clickThrough, () => setClickThrough(!clickThrough))
   console.log(`[hotkeys] panic(${HOTKEYS.panic})=${okPanic} clickThrough(${HOTKEYS.clickThrough})=${okClick}`)
 
   ipcMain.handle('sys:capabilities', (): Capabilities => capabilities())
+  // Pull-on-mount state (renderer asks after subscribing; fixes the resync race).
+  ipcMain.handle('state:get', () => ({
+    pipelineStatus: latestPipelineStatus,
+    vadState: latestVadState,
+    transcript: [...transcript],
+  }))
   ipcMain.handle('overlay:hide', (): boolean => {
     hideOverlay()
     return true
@@ -529,10 +593,28 @@ app.whenReady().then(() => {
     return undefined
   })
 
-  // Answer IPC stubs — implemented in M5/M6.
-  for (const ch of ['answer:now', 'answer:shorter', 'answer:expand', 'answer:mode']) {
-    ipcMain.handle(ch, () => undefined)
-  }
+  // Answer IPC (M5): auto-answer is primary; these refine the last question.
+  ipcMain.handle('answer:now', () => {
+    if (lastQuestion && engine) void engine.answer(lastQuestion, 'auto')
+    return undefined
+  })
+  ipcMain.handle('answer:shorter', () => {
+    if (lastQuestion && engine) void engine.answer(lastQuestion, 'shorter')
+    return undefined
+  })
+  ipcMain.handle('answer:expand', () => {
+    if (lastQuestion && engine) void engine.answer(lastQuestion, 'expand')
+    return undefined
+  })
+  ipcMain.handle('answer:mode', () => {
+    // Auto-only: the trigger stays automatic; mode selection is a no-op for now.
+    return undefined
+  })
+  // Dev/test hook: answer a specific question directly (no audio detection).
+  ipcMain.handle('answer:debug', (_e, q: string) => {
+    if (engine) void engine.answer(q, 'auto')
+    return undefined
+  })
 
   // ---- M4 library + setup window ----
   ipcMain.handle('lib:list', () => libList())

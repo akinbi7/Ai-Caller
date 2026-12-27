@@ -6,6 +6,7 @@ import type { MainEvents, RendererApi } from '../src/shared/ipc'
  */
 const api: RendererApi = {
   capabilities: () => ipcRenderer.invoke('sys:capabilities'),
+  getState: () => ipcRenderer.invoke('state:get'),
   hideOverlay: () => ipcRenderer.invoke('overlay:hide'),
   showOverlay: () => ipcRenderer.invoke('overlay:show'),
   setOpacity: (v: number) => ipcRenderer.invoke('overlay:set-opacity', v),
@@ -16,6 +17,7 @@ const api: RendererApi = {
   answerShorter: () => ipcRenderer.invoke('answer:shorter'),
   answerExpand: () => ipcRenderer.invoke('answer:expand'),
   setAnswerMode: (mode: 'auto' | 'manual') => ipcRenderer.invoke('answer:mode', mode),
+  answerDebug: (q: string) => ipcRenderer.invoke('answer:debug', q),
   // M4 library + setup window
   libList: () => ipcRenderer.invoke('lib:list'),
   libAdd: (kind) => ipcRenderer.invoke('lib:add', kind),

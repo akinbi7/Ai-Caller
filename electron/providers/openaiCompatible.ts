@@ -127,6 +127,100 @@ export class OpenAiCompatibleClient implements ProviderClient {
     return content
   }
 
+  /**
+   * POST /chat/completions with stream:true, parsing SSE deltas through
+   * `onDelta` as they arrive; resolves with the full accumulated text. `signal`
+   * lets the caller abort (timeout / cancel). Robust to lines split across
+   * chunk boundaries and to SSE comments / keep-alives.
+   */
+  async chatStream(
+    messages: ChatMessage[],
+    opts: ChatOptions = {},
+    onDelta: (chunk: string) => void = () => {},
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const model = opts.model ?? this.config.defaultModel
+    if (!model) throw new Error('no model specified for chat')
+    const body: Record<string, unknown> = { model, messages, stream: true }
+    if (opts.temperature != null) body.temperature = opts.temperature
+    if (opts.maxTokens != null) body.max_tokens = opts.maxTokens
+
+    const headers = this.authHeaders()
+    headers['Content-Type'] = 'application/json'
+    headers['Accept'] = 'text/event-stream'
+
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+    const onExternalAbort = () => controller.abort()
+    if (signal) {
+      if (signal.aborted) controller.abort()
+      else signal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+    const cleanup = () => {
+      clearTimeout(timer)
+      if (signal) signal.removeEventListener('abort', onExternalAbort)
+    }
+
+    let res: Response
+    try {
+      res = await fetch(`${this.base}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      })
+    } catch (err) {
+      cleanup()
+      throw err
+    }
+    if (!res.ok) {
+      const detail = await readError(res)
+      cleanup()
+      throw new Error(`${res.status}: ${detail}`)
+    }
+
+    let full = ''
+    const decoder = new TextDecoder()
+    let buf = ''
+    let done = false
+    try {
+      const reader = (res.body as { getReader?: () => { read(): Promise<{ value?: Uint8Array; done: boolean }> } } | null)
+        ?.getReader?.()
+      if (reader) {
+        while (!done) {
+          const { value, done: streamDone } = await reader.read()
+          if (streamDone) break
+          if (!value) continue
+          buf += decoder.decode(value, { stream: true })
+          let nl: number
+          while ((nl = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, nl).trim()
+            buf = buf.slice(nl + 1)
+            if (!line.startsWith('data:')) continue // SSE comment / blank
+            const data = line.slice(5).trim()
+            if (data === '[DONE]') {
+              done = true
+              break
+            }
+            try {
+              const j = JSON.parse(data) as { choices?: { delta?: { content?: string } }[] }
+              const delta = j.choices?.[0]?.delta?.content
+              if (delta) {
+                full += delta
+                onDelta(delta)
+              }
+            } catch {
+              /* keep-alive / partial — ignore */
+            }
+          }
+        }
+      }
+    } finally {
+      cleanup()
+    }
+    return full
+  }
+
   /** POST /embeddings -> normalized-ready float vectors. */
   async embed(texts: string[], opts: EmbedOptions = {}): Promise<EmbedResult[]> {
     const model = opts.model ?? this.config.defaultModel
@@ -181,8 +275,13 @@ export class OpenAiCompatibleClient implements ProviderClient {
       clearTimeout(timer)
       if (!res.ok) return { ok: false, detail: `${res.status}: ${await readError(res)}` }
       const json = (await res.json()) as { data?: { id: string }[] }
-      const count = json.data?.length ?? 0
-      return { ok: true, detail: `${count} model(s) reachable` }
+      const models = (json.data ?? []).map((m) => m.id)
+      if (models.length === 0) return { ok: true, detail: 'reachable (no models listed)' }
+      // Surface the actual IDs so the user can pick a model that exists for
+      // their key (providers rotate names; a stale model name 404s on chat).
+      const preview = models.slice(0, 20).join(', ')
+      const more = models.length > 20 ? ` (+${models.length - 20} more)` : ''
+      return { ok: true, detail: `${models.length} model(s): ${preview}${more}` }
     } catch (err) {
       return { ok: false, detail: err instanceof Error ? err.message : String(err) }
     }

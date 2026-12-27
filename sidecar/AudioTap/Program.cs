@@ -28,13 +28,17 @@ var pipeName = rawPipe.StartsWith(PipePrefix, StringComparison.OrdinalIgnoreCase
     ? rawPipe[PipePrefix.Length..]
     : rawPipe;
 
+// Interviewer-only: --no-mic skips the candidate microphone tap entirely — the
+// mic is never opened. The copilot answers from the interviewer (loopback) only.
+var noMic = args.Contains("--no-mic");
+
 if (args.Contains("--devices"))
 {
     DeviceScanner.Dump();
     return 0;
 }
 
-var engine = new AudioEngine();
+var engine = new AudioEngine(noMic);
 Console.CancelKeyPress += (_, e) =>
 {
     e.Cancel = true;
@@ -217,6 +221,9 @@ sealed class AudioEngine : IDisposable
     private uint _seqThem;
     private uint _seqMe;
 
+    private readonly bool _noMic;
+    public AudioEngine(bool noMic = false) => _noMic = noMic;
+
     public void Attach(PipeWriter writer) => _writer = writer;
 
     public void Detach(PipeWriter writer)
@@ -229,9 +236,12 @@ sealed class AudioEngine : IDisposable
         if (_running) return;
         _running = true;
         _loopThread = new Thread(LoopbackLoop) { IsBackground = true, Name = "loopback" };
-        _micThread = new Thread(MicLoop) { IsBackground = true, Name = "mic" };
         _loopThread.Start();
-        _micThread.Start();
+        if (!_noMic)
+        {
+            _micThread = new Thread(MicLoop) { IsBackground = true, Name = "mic" };
+            _micThread.Start();
+        }
     }
 
     public void Stop() => _running = false;

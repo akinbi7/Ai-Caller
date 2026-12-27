@@ -180,8 +180,47 @@ automatic fallback.
   reuses stale/mixed vectors.
 - **Settings UI → Cloud / API**: capability routing + provider management
   (presets + custom, key entry, connection Test).
-- **Chat/completions client is built + tested but not yet wired** — the M5
-  answer engine will consume it. No new npm dependencies (global fetch/FormData).
+- **Chat/completions client** — now wired by M5, including streaming
+  `chatStream` over SSE. No new npm dependencies (global fetch/FormData).
+
+## M5 notes (answer engine)
+
+The answer engine turns the interviewer's questions into streamed cue cards,
+consuming the Cloud/API foundation (provider routing + OpenAI-compatible client)
+and the M4 library (retrieval). All logic lives in `electron/answer/`.
+
+- **Flow**: interviewer utterance → question detection → answer cache →
+  retrieve (profile prepended) → assemble `prompts/system-prompt.md` → LLM
+  stream → parse bullets → overlay answer card → cache write.
+- **Detection (option B)** (`answer/detect.ts`): answer genuine interview
+  questions, skip small talk / filler / logistics. Small talk is filtered
+  *before* the question test, so "Can you hear me?" / "How are you?" never fire,
+  but "Okay, so tell me about your background" is not swallowed by the filler
+  filter. Precision-first: when in doubt, skip.
+- **Auto-only trigger**: no manual hotkey. Recent interviewer utterances are
+  buffered and debounced (~1.2 s of silence); the combined text is evaluated and,
+  if it's a question, answered. The debounce lets multi-utterance questions
+  combine and avoids firing mid-sentence.
+- **Interviewer-only**: the candidate's mic is not captured. The sidecar runs
+  `--no-mic` (mic never opened), the pipeline drops any "me" frames, and the
+  overlay hides the YOU dot. `capabilities.interviewerOnly` drives the UI.
+- **Retrieval** (`answer/retrieve.ts`): embed the question, top-k library chunks,
+  profile-card chunks always prepended. k=6 cloud / 3 local (prompt budget).
+- **Prompt assembly** (`answer/prompt.ts`): fills the versioned
+  `prompts/system-prompt.md` template and trims each section to a character
+  budget so local models stay inside their prompt-size limit.
+- **Streaming** (`providers/openaiCompatible.ts` `chatStream`): SSE deltas flow
+  through `onDelta` as tokens arrive; the card renders bullets live. An abort
+  signal backs the timeout (12 s cloud / 30 s local).
+- **Answer cache** (SQLite `answers` table): keyed by question+model hash; a hit
+  serves instantly without an LLM call.
+- **Engine** (`answer/engine.ts`): orchestrates the above with injected deps
+  (db, embedder, providers, transcript, JD, emit) so it is unit-testable with a
+  mock client. Cloud error / timeout surfaces what streamed, else the error.
+- **pipetag resync fix**: the renderer now *pulls* current pipeline/VAD/transcript
+  state on mount (`state:get`), because main's `did-finish-load` resync and the
+  pipeline's live events could fire before the renderer subscribed — which left
+  the status tag stuck on "stopped".
 
 ## Stealth constraints (non-negotiable, enforced in `electron/main.ts`)
 
@@ -200,6 +239,6 @@ automatic fallback.
 2. M2 — AudioTap sidecar + VAD ✅ (2026-12-25)
 3. M3 — STT + transcript + reconnect ✅ (2026-12-25, local whisper.cpp — no cloud APIs)
 4. M4 — ingestion + retrieval + profile card + gap analysis ✅ (2026-12-26, local MiniLM embeddings + SQLite + setup window)
-5. M5 — answer engine
+5. M5 — answer engine ✅ (2026-12-27, question detection + retrieval + streamed cue cards; cloud LLM verified on Groq)
 6. M6 — hotkeys, lifecycle, export, cost meter
 7. M7 — packaging + onboarding

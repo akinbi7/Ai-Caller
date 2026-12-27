@@ -24,6 +24,13 @@ export interface SidecarInfo {
 
 let child: ChildProcess | null = null
 
+// Interviewer-only by default: the candidate mic tap is skipped (the mic is
+// never opened) unless explicitly re-enabled. Mirrors pipeline.interviewerOnly.
+let noMic = true
+export function setSidecarNoMic(on: boolean): void {
+  noMic = on
+}
+
 export function resolveSidecarExe(): string {
   return resolveBundledResource('AudioTap', 'AudioTap.exe')
 }
@@ -45,7 +52,9 @@ export function spawnSidecar(): ChildProcess | null {
   }
   if (child != null && child.exitCode == null) return child
 
-  child = spawn(info.exePath, ['--pipe', SIDECAR_PIPE], {
+  const args = ['--pipe', SIDECAR_PIPE]
+  if (noMic) args.push('--no-mic')
+  child = spawn(info.exePath, args, {
     stdio: ['ignore', 'ignore', 'pipe'],
     windowsHide: true,
   })

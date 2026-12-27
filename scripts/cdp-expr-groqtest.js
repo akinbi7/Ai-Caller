@@ -1,0 +1,1 @@
+(async () => JSON.stringify(await window.api.providersTest('groq')))()

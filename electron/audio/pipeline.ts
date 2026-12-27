@@ -25,6 +25,12 @@ export class AudioPipeline extends EventEmitter {
   private running = false
   private attempt = 0
   private reconnectTimer: NodeJS.Timeout | null = null
+  /** Interviewer-only: ignore the candidate's mic ("me") frames entirely. */
+  private interviewerOnly = true
+
+  setInterviewerOnly(on: boolean): void {
+    this.interviewerOnly = on
+  }
 
   get vadReady(): boolean {
     return this.vad?.ready ?? false
@@ -58,6 +64,9 @@ export class AudioPipeline extends EventEmitter {
     })
 
     client.on('frame', (f: AudioFrame) => {
+      // Interviewer-only: the copilot answers from the interviewer (loopback);
+      // the candidate's own mic is not VAD'd, transcribed, or shown.
+      if (this.interviewerOnly && f.source === 'me') return
       // 640-byte s16le mono frame = 320 samples = 20 ms, exactly what the VAD consumes.
       this.vad?.feed(f.source, new Int16Array(f.pcm.buffer, f.pcm.byteOffset, f.pcm.length >> 1))
     })

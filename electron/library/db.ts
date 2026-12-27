@@ -106,6 +106,14 @@ export class LibraryDb {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS answers (
+        hash TEXT PRIMARY KEY,
+        provider TEXT,
+        model TEXT,
+        question TEXT NOT NULL,
+        bullets_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS idx_chunks_doc ON chunks(doc_id);
       CREATE INDEX IF NOT EXISTS idx_gaps_jd ON gaps(jd_id, analyzed_at DESC);
       CREATE INDEX IF NOT EXISTS idx_docs_kind ON documents(kind);
@@ -218,6 +226,29 @@ export class LibraryDb {
     return this.db
       .prepare('SELECT * FROM gaps WHERE jd_id = ? ORDER BY analyzed_at DESC, id')
       .all(jdId) as GapRow[]
+  }
+
+  // ---- answer cache (question-hash keyed, per model) ----
+
+  /** Cached cue-card bullets for a question+model, or null on miss. */
+  getAnswer(hash: string): { question: string; bullets: string[]; model: string | null } | null {
+    const row = this.db.prepare('SELECT question, bullets_json, model FROM answers WHERE hash = ?').get(hash) as
+      | { question: string; bullets_json: string; model: string | null }
+      | undefined
+    if (!row) return null
+    try {
+      return { question: row.question, bullets: JSON.parse(row.bullets_json) as string[], model: row.model }
+    } catch {
+      return null
+    }
+  }
+
+  saveAnswer(hash: string, provider: string | null, model: string | null, question: string, bullets: string[]): void {
+    this.db
+      .prepare(
+        'INSERT OR REPLACE INTO answers (hash, provider, model, question, bullets_json, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .run(hash, provider, model, question, JSON.stringify(bullets), Date.now())
   }
 
   // ---- settings kv ----

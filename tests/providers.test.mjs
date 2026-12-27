@@ -150,3 +150,50 @@ test('missing API key throws before any network call', async () => {
     restore()
   }
 })
+
+test('chatStream parses SSE deltas and resolves full text', async () => {
+  const encoder = new TextEncoder()
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"Hello"}}]}\n\n'))
+      controller.enqueue(encoder.encode(': keep-alive comment\n\n'))
+      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":" world"}}]}\n\n'))
+      controller.enqueue(encoder.encode('data: [DONE]\n\n'))
+      controller.close()
+    },
+  })
+  const { calls, restore } = withMockFetch(() => new Response(stream))
+  try {
+    const deltas = []
+    const full = await makeClient().chatStream([{ role: 'user', content: 'hi' }], {}, (d) =>
+      deltas.push(d),
+    )
+    assert.strictEqual(full, 'Hello world')
+    assert.deepStrictEqual(deltas, ['Hello', ' world'])
+    assert.strictEqual(calls[0].url, 'https://api.example.com/v1/chat/completions')
+    assert.strictEqual(calls[0].init.headers.Accept, 'text/event-stream')
+    const body = JSON.parse(calls[0].init.body)
+    assert.strictEqual(body.stream, true)
+    assert.strictEqual(body.model, 'test-model')
+  } finally {
+    restore()
+  }
+})
+
+test('chatStream buffers an SSE line split across chunk boundaries', async () => {
+  const encoder = new TextEncoder()
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"ab'))
+      controller.enqueue(encoder.encode('c"}}]}\n\ndata: [DONE]\n\n'))
+      controller.close()
+    },
+  })
+  const { restore } = withMockFetch(() => new Response(stream))
+  try {
+    const full = await makeClient().chatStream([{ role: 'user', content: 'x' }])
+    assert.strictEqual(full, 'abc')
+  } finally {
+    restore()
+  }
+})

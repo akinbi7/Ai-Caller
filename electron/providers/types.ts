@@ -61,6 +61,13 @@ export interface ProviderClient {
   transcribe?(audio: Buffer, opts?: TranscribeOptions): Promise<string>
   embed?(texts: string[], opts?: EmbedOptions): Promise<EmbedResult[]>
   chat?(messages: ChatMessage[], opts?: ChatOptions): Promise<string>
+  /** Streaming chat: invokes onDelta per token chunk; resolves with full text. */
+  chatStream?(
+    messages: ChatMessage[],
+    opts?: ChatOptions,
+    onDelta?: (chunk: string) => void,
+    signal?: AbortSignal,
+  ): Promise<string>
   /** Cheap reachability/auth check (GET /models where available). */
   test?(): Promise<TestResult>
 }

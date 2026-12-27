@@ -6,7 +6,7 @@ import type { Capability, CapabilityMode, CloudSettings, ProviderSummary } from 
  *
  * Two parts:
  *  1. Per-capability routing — run STT and embeddings on local models (default,
- *     free) or a cloud provider. The LLM row arrives with M5.
+ *     free) or a cloud provider, plus answers (LLM). All three are routable.
  *  2. Provider management — built-in presets + custom OpenAI-compatible
  *     endpoints. API keys are entered here, stored via Windows DPAPI in the
  *     main process, and never returned to the renderer (only a hasKey flag).
@@ -134,7 +134,7 @@ export default function CloudApiSettings() {
       setShowAdd(false)
     }, 'provider added')
 
-  const modeSelect = (cap: Capability) => {
+  const modeSelect = (cap: Capability, modelPlaceholder?: string) => {
     if (!cloud) return null
     const m = cloud[cap]
     const prov = providers.find((p) => p.id === m.providerId)
@@ -171,7 +171,7 @@ export default function CloudApiSettings() {
             </select>
             <input
               className="setup-input"
-              placeholder="model (e.g. whisper-large-v3)"
+              placeholder={modelPlaceholder ?? 'model'}
               value={m.model ?? ''}
               disabled={busy}
               onChange={(e) => setCapModel(cap, e.target.value)}
@@ -196,14 +196,9 @@ export default function CloudApiSettings() {
 
       <div className="cloud-block">
         <div className="cloud-block-title">Capability routing</div>
-        {modeSelect('stt')}
-        {modeSelect('embeddings')}
-        <div className="cloud-cap cloud-cap-disabled">
-          <div className="cloud-cap-row">
-            <span className="cloud-cap-label">{CAP_LABELS.llm}</span>
-            <span className="cloud-soon">wired in M5</span>
-          </div>
-        </div>
+        {modeSelect('stt', 'model (e.g. whisper-large-v3-turbo)')}
+        {modeSelect('embeddings', 'model (e.g. text-embedding-3-small)')}
+        {modeSelect('llm', 'model (e.g. openai/gpt-oss-120b)')}
       </div>
 
       <div className="cloud-block">

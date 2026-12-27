@@ -5,34 +5,39 @@ that is invisible to screen share, hidden from the taskbar/Alt-Tab, and one pani
 hotkey away from gone.
 
 > Status: early development. **M1 (stealth overlay), M2 (audio capture + VAD),
-> M3 (local Whisper STT) and M4 (document library + skill-gap analysis)** are
-> complete and working. See [docs/architecture.md](docs/architecture.md) for the
-> design and roadmap.
+> M3 (local Whisper STT), M4 (document library + skill-gap analysis) and M5
+> (answer engine)** are complete and working. See
+> [docs/architecture.md](docs/architecture.md) for the design and roadmap.
 
 ## What it does
 
-- Taps **both sides of the call**: the interviewer's audio (WASAPI loopback on the
-  default render device) and your own voice (default microphone), via a small
-  .NET sidecar (`AudioTap.exe`) that streams 16 kHz mono frames over a named pipe.
+- Taps the **interviewer's audio** (WASAPI loopback on the default render device)
+  via a small .NET sidecar (`AudioTap.exe`) that streams 16 kHz mono frames over a
+  named pipe. **Interviewer-only by default** — your own mic is not captured (the
+  sidecar never opens it); an optional setting re-enables it.
 - Runs **voice activity detection locally** (Silero VAD on onnxruntime-node):
   400 ms endpointing, 500 ms pre-roll so sentence onsets aren't clipped.
-- Transcribes **both sides locally** with whisper.cpp (`tiny.en` by default):
-  live transcript lines labelled **Interviewer** / **You**, ~1.5 s per utterance
-  on CPU. **No API keys, no cloud, nothing leaves the machine.** The model is a
-  one-command swap (below).
-- Shows a **live "speaking" indicator** in the overlay — THEM / YOU dots plus a
+- Transcribes the interviewer **locally** with whisper.cpp (`tiny.en` by default):
+  live transcript lines, ~1.5 s per utterance on CPU. **No API keys, no cloud,
+  nothing leaves the machine.** The model is a one-command swap (below), or route
+  STT to a cloud provider (e.g. Groq Whisper) in Settings.
+- Shows a **live "speaking" indicator** in the overlay — a THEM dot plus a
   listening/reconnecting status tag.
 - Builds a **local document library** (CV, job descriptions, notes) — chunked,
   embedded with a local MiniLM model, stored in SQLite — and runs
   **skill-gap analysis**: each JD requirement is matched against your evidence
   and classified matched / partial / missing, with the best evidence snippet as
   a "bridge". Live in a dedicated setup window and the overlay gap panel.
-- **Local + cloud, your choice**: every AI feature runs on free local models by
-  default, or on any OpenAI-compatible cloud API you point it at (OpenAI, Groq,
-  OpenRouter, Anthropic, Mistral, Together, Ollama, LM Studio, …). Keys are
-  stored encrypted; failed cloud calls fall back to local automatically.
-- Planned (M5+): question detection in the transcript, retrieval-augmented
-  answer cards (local LLM), export + cost metering.
+- **Local + cloud, your choice**: every AI feature — STT, embeddings, and answers
+  — runs on free local models by default, or on any OpenAI-compatible cloud API
+  you point it at (OpenAI, Groq, OpenRouter, NVIDIA NIM, Anthropic, Mistral,
+  Together, Ollama, LM Studio, …). Keys are stored encrypted; failed cloud calls
+  fall back to local automatically.
+- **Auto answer engine**: detects the interviewer's genuine questions (skipping
+  small talk), retrieves the most relevant parts of your library (profile card
+  always prepended), and streams **cue-card bullets** onto the overlay — grounded
+  in your real CV/JD, 3–5 bullets with concrete metrics. No manual trigger needed.
+- Planned (M6+): hotkeys/lifecycle, export, cost metering, packaging.
 
 ## Milestones
 
@@ -42,7 +47,7 @@ hotkey away from gone.
 | M2 | AudioTap sidecar + Silero VAD + live speaking indicator | ✅ done |
 | M3 | STT + transcript + reconnect (local whisper.cpp, no API keys) | ✅ done |
 | M4 | Ingestion + retrieval + profile card + gap analysis (local embeddings, SQLite) | ✅ done |
-| M5 | Answer engine | planned |
+| M5 | Answer engine (question detection + retrieval + streamed cue cards) | ✅ done |
 | M6 | Hotkeys, lifecycle, export, cost meter | planned |
 | M7 | Packaging + onboarding | planned |
 
@@ -56,8 +61,9 @@ hotkey away from gone.
   your own key; it's encrypted via Windows DPAPI (Electron `safeStorage`) — never
   plaintext, never in the repo. The renderer only ever sees a "key stored" flag.
   If a cloud call fails, the app falls back to local automatically.
-- The M5 answer engine will support cloud LLMs the same way (a local LLM is also
-  planned), using the chat client already built and unit-tested here.
+- The **answer engine** routes through the same foundation: answers run on a cloud
+  LLM (e.g. Groq) or a local one, with the same DPAPI-encrypted keys and automatic
+  local fallback.
 
 ## Requirements
 
