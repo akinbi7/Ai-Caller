@@ -1,0 +1,46 @@
+name: Release
+
+# Builds the Windows installers and publishes them to a GitHub Release
+# whenever a version tag (v*) is pushed. electron-builder picks up the repo
+# from package.json and uploads with the automatic GITHUB_TOKEN.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write # create the release + upload assets
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Models are gitignored; fetch them so extraResources can bundle them.
+      - name: Fetch whisper (STT)
+        run: npm run fetch:whisper
+
+      - name: Fetch embeddings model
+        run: npm run fetch:embedder
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build app bundles
+        run: npm run build
+
+      # electron-builder rebuilds better-sqlite3 for the Electron ABI itself,
+      # bundles the sidecar + models + whisper, and publishes to the release.
+      - name: Package installers + publish
+        run: npx electron-builder --win --x64 --publish always
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

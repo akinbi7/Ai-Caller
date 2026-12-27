@@ -69,6 +69,10 @@
       {
         "from": "resources/models",
         "to": "models"
+      },
+      {
+        "from": "resources/whisper",
+        "to": "whisper"
       }
     ],
     "asar": true,
@@ -76,21 +80,17 @@
       "**/*.node"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "nsis",
-          "arch": [
-            "x64"
-          ]
+          "arch": ["x64"]
         },
         {
           "target": "portable",
-          "arch": [
-            "x64"
-          ]
+          "arch": ["x64"]
         }
-      ],
-      "artifactName": "${productName}-${version}-x64.${ext}"
+      ]
     },
     "nsis": {
       "oneClick": false,
