@@ -1,13 +1,32 @@
 # Ai Caller — private interview copilot (Windows)
 
+[![Latest release](https://img.shields.io/github/v/release/akinbi7/Ai-Caller?color=2ea44f&label=release)](https://github.com/akinbi7/Ai-Caller/releases/latest)
+
 Live transcript + cue-card answers for your own interviews, rendered in an overlay
 that is invisible to screen share, hidden from the taskbar/Alt-Tab, and one panic
 hotkey away from gone.
 
-> Status: early development. **M1 (stealth overlay), M2 (audio capture + VAD),
-> M3 (local Whisper STT), M4 (document library + skill-gap analysis) and M5
-> (answer engine)** are complete and working. See
-> [docs/architecture.md](docs/architecture.md) for the design and roadmap.
+> **v0.1.0 is out** — all seven milestones are complete and working. Grab the
+> installer below, or read [docs/architecture.md](docs/architecture.md) for the
+> design.
+
+## ⬇️ Download for Windows
+
+**[⬇️ Download the latest release](https://github.com/akinbi7/Ai-Caller/releases/latest)**
+
+On the release page, pick the file that fits:
+
+| File | Type | Use it when… |
+|---|---|---|
+| **`Meeting-Notes-Setup-0.1.0.exe`** | Installer (~326 MB) | You want it installed with a Start-menu shortcut — **most people** |
+| **`Meeting-Notes-0.1.0.exe`** | Portable (~326 MB) | You'd rather run a single file with nothing installed |
+
+Everything it needs — whisper.cpp, the embedding + VAD models, the audio sidecar —
+is bundled, so it runs **fully offline**, out of the box.
+
+> **First launch:** the app isn't code-signed, so Windows SmartScreen may show
+> *"Windows protected your PC"* — choose **More info → Run anyway**. That's normal
+> for unsigned software. Your audio, CV, and notes never leave your machine.
 
 ## What it does
 
@@ -38,7 +57,6 @@ hotkey away from gone.
   small talk), retrieves the most relevant parts of your library (profile card
   always prepended), and streams **cue-card bullets** onto the overlay — grounded
   in your real CV/JD, 3–5 bullets with concrete metrics. No manual trigger needed.
-- Planned (M6+): hotkeys/lifecycle, export, cost metering, packaging.
 
 ## Milestones
 
@@ -147,7 +165,12 @@ node scripts\probe-vad.mjs 16000     :: VAD end-to-end probe (speaks via Windows
 npm run probe:library                :: library end-to-end probe (ingest -> cache -> search -> gaps)
 ```
 
-## Package (portable / installer)
+## Package (portable / installer) — build from source
+
+> Just want to **use** the app? Grab a prebuilt installer from the
+> [Releases page](https://github.com/akinbi7/Ai-Caller/releases/latest) — see the
+> **Download** section at the top of this README. The commands below build it
+> from source yourself.
 
 ```bat
 npm run dist      :: portable x64 exe -> release\
