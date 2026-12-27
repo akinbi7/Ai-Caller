@@ -18,6 +18,8 @@ import * as path from 'node:path'
  */
 
 export interface Embedder {
+  /** Stable identity used to namespace the embedding cache (local:<dir> | cloud:<provider>:<model>). */
+  readonly id: string
   readonly dim: number
   readonly describe: string
   embed(texts: string[]): Promise<Float32Array[]>
@@ -141,6 +143,7 @@ export async function createEmbedder(modelDir: string): Promise<Embedder> {
   }
 
   return {
+    id: `local:${name}`,
     dim,
     describe: `${name} (${dim}d, wordpiece)`,
     async embed(texts: string[]): Promise<Float32Array[]> {

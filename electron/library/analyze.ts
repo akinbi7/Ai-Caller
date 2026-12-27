@@ -94,9 +94,13 @@ export async function analyzeGaps(deps: {
     }
   }
 
+  const reqVecs = await embedder.embed(requirements.map((r) => r.text))
+
+  // Only compare vectors from the active embedder's dimension — guards against
+  // stale/mixed-model vectors lingering in the library after a model switch.
   const candidates: SearchCandidate[] = db
     .chunkVecs()
-    .filter((c) => c.doc_id !== jd.id)
+    .filter((c) => c.doc_id !== jd.id && c.vec.length === embedder.dim)
     .map((c) => ({
       docId: c.doc_id,
       kind: c.kind,
@@ -105,8 +109,6 @@ export async function analyzeGaps(deps: {
       text: c.text,
       vec: c.vec,
     }))
-
-  const reqVecs = await embedder.embed(requirements.map((r) => r.text))
 
   const rows: GapItem[] = []
   const scores: number[] = []

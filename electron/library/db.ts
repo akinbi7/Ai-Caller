@@ -56,6 +56,11 @@ export interface NewChunk {
 export class LibraryDb {
   private db: Database.Database
 
+  /** Underlying handle (for sibling stores like SecureStore sharing the file). */
+  get database(): Database.Database {
+    return this.db
+  }
+
   constructor(file: string) {
     this.db = new Database(file)
     this.db.pragma('journal_mode = WAL')

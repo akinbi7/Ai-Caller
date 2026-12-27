@@ -26,6 +26,15 @@ const api: RendererApi = {
   gapsGet: () => ipcRenderer.invoke('gaps:get'),
   settingsGet: () => ipcRenderer.invoke('settings:get'),
   settingsSet: (patch) => ipcRenderer.invoke('settings:set', patch),
+  // Cloud / API providers (keys via DPAPI; never returned raw)
+  providersList: () => ipcRenderer.invoke('providers:list'),
+  providersSave: (config) => ipcRenderer.invoke('providers:save', config),
+  providersDelete: (id) => ipcRenderer.invoke('providers:delete', id),
+  providersSetKey: (id, key) => ipcRenderer.invoke('providers:set-key', id, key),
+  providersDeleteKey: (id) => ipcRenderer.invoke('providers:delete-key', id),
+  providersTest: (id) => ipcRenderer.invoke('providers:test', id),
+  cloudSettingsGet: () => ipcRenderer.invoke('cloud-settings:get'),
+  cloudSettingsSet: (patch) => ipcRenderer.invoke('cloud-settings:set', patch),
   openSetup: () => ipcRenderer.invoke('setup:open'),
   closeSetup: () => ipcRenderer.invoke('setup:close'),
 }

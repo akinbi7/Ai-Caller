@@ -55,11 +55,14 @@ export async function ingestFile(opts: {
   if (!chunks.length) throw new Error(`nothing to index in ${base}`)
 
   onProgress?.({ phase: 'embedding', done: 0, total: chunks.length })
-  const missing = chunks.filter((c) => !db.hasEmbedding(c.hash))
+  // Cache key is namespaced by embedder identity so switching models (local
+  // <-> cloud, or different cloud models) never reuses another model's vectors.
+  const keyOf = (c: { hash: string }) => `${embedder.id}:${c.hash}`
+  const missing = chunks.filter((c) => !db.hasEmbedding(keyOf(c)))
   if (missing.length) {
     const vecs = await embedder.embed(missing.map((c) => c.text))
     for (let i = 0; i < missing.length; i++) {
-      db.upsertEmbedding(missing[i].hash, embedder.dim, vecs[i])
+      db.upsertEmbedding(keyOf(missing[i]), embedder.dim, vecs[i])
     }
   }
   onProgress?.({ phase: 'embedding', done: chunks.length, total: chunks.length })
@@ -71,7 +74,10 @@ export async function ingestFile(opts: {
 
   const sha = createHash('sha256').update(text, 'utf8').digest('hex')
   const docId = db.insertDocument(kind, title, filePath, storedPath, sha)
-  db.insertChunks(docId, chunks.map((c) => ({ idx: c.idx, section: c.section, text: c.text, hash: c.hash })))
+  db.insertChunks(
+    docId,
+    chunks.map((c) => ({ idx: c.idx, section: c.section, text: c.text, hash: keyOf(c) })),
+  )
   if (replaceDocId != null && replaceDocId !== docId) db.removeDocument(replaceDocId)
   if (kind === 'jd') db.setJdActive(docId)
 

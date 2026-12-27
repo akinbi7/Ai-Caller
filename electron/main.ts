@@ -4,12 +4,14 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type {
   Capabilities,
+  CloudSettings,
   DocKind,
   GapItem,
   GapsResult,
   LibProgress,
   LibraryDoc,
   PipelineStatus,
+  ProviderConfig,
   SettingsState,
   TranscriptLine,
   VadState,
@@ -24,6 +26,9 @@ import { analyzeGaps } from './library/analyze'
 import { createEmbedder, type Embedder } from './library/embedder'
 import { LibraryDb, type DocRow } from './library/db'
 import { ingestFile } from './library/ingest'
+import { buildWav } from './audio/wav'
+import { ProviderService } from './providers/service'
+import type { ProviderClient } from './providers/types'
 
 /**
  * Open Ai caller — main process.
@@ -102,9 +107,41 @@ function appendTranscript(source: TranscriptLine['source'], text: string): void 
   overlay?.webContents.send('transcript:update', [...transcript])
 }
 
+function getLanguage(): string {
+  return readWhisperConfig().language || 'en'
+}
+
+/**
+ * Route one utterance to STT: cloud provider when selected + ready, else the
+ * local whisper.cpp pipeline. Any cloud error falls back to local so a bad
+ * key/network never drops transcript lines.
+ */
+async function transcribeUtterance(source: 'them' | 'me', pcm: Int16Array): Promise<string> {
+  const svc = providers()
+  if (svc.isCloudReady('stt')) {
+    const client = svc.clientFor('stt')
+    if (client?.transcribe) {
+      try {
+        const wav = buildWav(pcm)
+        const text = await client.transcribe(wav, {
+          language: getLanguage(),
+          model: svc.modelFor('stt'),
+        })
+        if (text) {
+          console.log(`[stt] cloud transcribed ${text.length} chars`)
+          return text
+        }
+      } catch (err) {
+        console.error('[stt] cloud failed, falling back to local:', err instanceof Error ? err.message : err)
+      }
+    }
+  }
+  return stt.transcribe(source, pcm)
+}
+
 pipeline.on('vad-event', (ev: VadEvent) => {
   if (ev.type !== 'speech_end' || ev.pcm.length === 0) return
-  void stt.transcribe(ev.source, ev.pcm).then((text) => {
+  void transcribeUtterance(ev.source, ev.pcm).then((text) => {
     if (text) appendTranscript(ev.source, text)
   })
 })
@@ -132,14 +169,49 @@ function embeddingModelName(): string {
   return process.env.EMBEDDING_MODEL || lib().getSetting('embeddingModel') || LIBRARY_EMBEDDING_DEFAULT
 }
 
-function getEmbedder(): Promise<Embedder> {
-  if (!libEmbedder) {
-    const dir = resolveBundledResource('models', 'embeddings', embeddingModelName())
-    libEmbedder = createEmbedder(dir).catch((err) => {
-      libEmbedder = null // allow a retry after the model is fetched
-      throw err
-    })
+// Cloud / API providers (local+api foundation). Local stays the default;
+// cloud is opt-in per capability and falls back to local on any failure.
+let providerService: ProviderService | null = null
+function providers(): ProviderService {
+  if (!providerService) providerService = new ProviderService(lib())
+  return providerService
+}
+
+function createCloudEmbedder(client: ProviderClient, model: string, providerId: string): Embedder {
+  let dim = 0
+  return {
+    id: `cloud:${providerId}:${model}`,
+    get dim() {
+      return dim
+    },
+    describe: `cloud ${providerId}/${model}`,
+    async embed(texts: string[]): Promise<Float32Array[]> {
+      const res = await client.embed!(texts, { model })
+      if (res.length) dim = res[0].dim
+      return res.map((r) => r.vec)
+    },
+    dispose(): void {},
   }
+}
+
+function getEmbedder(): Promise<Embedder> {
+  if (libEmbedder) return libEmbedder
+  const svc = providers()
+  if (svc.isCloudReady('embeddings')) {
+    const client = svc.clientFor('embeddings')
+    const model = svc.modelFor('embeddings')
+    if (client?.embed && model) {
+      const providerId = svc.getCloudSettings().embeddings.providerId ?? 'cloud'
+      libEmbedder = Promise.resolve(createCloudEmbedder(client, model, providerId))
+      return libEmbedder
+    }
+    console.warn('[embeddings] cloud selected but not ready; falling back to local')
+  }
+  const dir = resolveBundledResource('models', 'embeddings', embeddingModelName())
+  libEmbedder = createEmbedder(dir).catch((err) => {
+    libEmbedder = null // allow a retry after the model is fetched
+    throw err
+  })
   return libEmbedder
 }
 
@@ -531,6 +603,28 @@ app.whenReady().then(() => {
   })
   ipcMain.handle('setup:close', () => {
     setupWin?.close()
+  })
+
+  // ---- Cloud / API providers (local+api foundation) ----
+  ipcMain.handle('providers:list', () => providers().listProviders())
+  ipcMain.handle('providers:save', (_e, config: ProviderConfig) => {
+    providers().saveProvider(config)
+  })
+  ipcMain.handle('providers:delete', (_e, id: string) => {
+    providers().deleteProvider(id)
+  })
+  ipcMain.handle('providers:set-key', (_e, id: string, key: string) => {
+    providers().setKey(id, key)
+  })
+  ipcMain.handle('providers:delete-key', (_e, id: string) => {
+    providers().deleteKey(id)
+  })
+  ipcMain.handle('providers:test', (_e, id: string) => providers().testProvider(id))
+  ipcMain.handle('cloud-settings:get', () => providers().getCloudSettings())
+  ipcMain.handle('cloud-settings:set', (_e, patch: Partial<CloudSettings>) => {
+    const next = providers().setCloudSettings(patch)
+    libEmbedder = null // embedder identity may have changed (local <-> cloud)
+    return next
   })
 
   showOverlay()

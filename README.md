@@ -27,6 +27,10 @@ hotkey away from gone.
   **skill-gap analysis**: each JD requirement is matched against your evidence
   and classified matched / partial / missing, with the best evidence snippet as
   a "bridge". Live in a dedicated setup window and the overlay gap panel.
+- **Local + cloud, your choice**: every AI feature runs on free local models by
+  default, or on any OpenAI-compatible cloud API you point it at (OpenAI, Groq,
+  OpenRouter, Anthropic, Mistral, Together, Ollama, LM Studio, …). Keys are
+  stored encrypted; failed cloud calls fall back to local automatically.
 - Planned (M5+): question detection in the transcript, retrieval-augmented
   answer cards (local LLM), export + cost metering.
 
@@ -42,14 +46,18 @@ hotkey away from gone.
 | M6 | Hotkeys, lifecycle, export, cost meter | planned |
 | M7 | Packaging + onboarding | planned |
 
-## Privacy
+## Privacy & providers
 
-- **M1–M4 are fully local.** No audio is written to disk, documents never leave
-  your machine, and there are no API keys anywhere in the codebase — none are
-  needed. Speech-to-text, voice detection, and embeddings all run on-device.
-- If you ever opt into a cloud feature (e.g. a hosted LLM for M5), keys will go
-  through first-run onboarding and Windows DPAPI (Electron `safeStorage`) —
-  never plaintext, never in the repository.
+- **Local by default.** Voice detection, speech-to-text (whisper.cpp), and
+  embeddings (MiniLM) all run on-device — no audio is written to disk, documents
+  never leave your machine, and no API keys are needed.
+- **Cloud APIs are optional.** Settings → **Cloud / API** routes speech-to-text
+  and embeddings to any OpenAI-compatible provider or custom endpoint. You paste
+  your own key; it's encrypted via Windows DPAPI (Electron `safeStorage`) — never
+  plaintext, never in the repo. The renderer only ever sees a "key stored" flag.
+  If a cloud call fails, the app falls back to local automatically.
+- The M5 answer engine will support cloud LLMs the same way (a local LLM is also
+  planned), using the chat client already built and unit-tested here.
 
 ## Requirements
 
@@ -116,8 +124,9 @@ reopens it anytime. Four sections:
   analysis automatically.
 - **Skill gaps** — coverage bar (matched / partial / missing) + one row per
   requirement with its best evidence "bridge" from your CV/notes.
-- **Settings** — Whisper model, embedding model, language, overlay opacity,
-  library folder.
+- **Settings** — Cloud / API routing + provider management (keys, presets,
+  custom endpoints), then Whisper model, embedding model, language, overlay
+  opacity, library folder.
 
 The panic hotkey (`Ctrl+Shift+Space`) hides the overlay **and** the setup
 window — one keystroke clears everything visible before you share your screen.

@@ -109,6 +109,41 @@ export interface SettingsState {
   version: string
 }
 
+/** ---- Cloud / API providers (local+api foundation) ---- */
+
+export type Capability = 'stt' | 'embeddings' | 'llm'
+
+export interface ProviderConfig {
+  /** Stable id; doubles as the SecureStore key name (e.g. "openai"). */
+  id: string
+  kind: 'openai-compatible'
+  label: string
+  /** API root, e.g. "https://api.openai.com/v1" ("/v1" appended if missing). */
+  baseUrl: string
+  defaultModel?: string
+  /** Built-in presets vs user-added. */
+  preset?: boolean
+}
+
+export interface CapabilityMode {
+  mode: 'local' | 'cloud'
+  /** cloud only */
+  providerId?: string
+  /** cloud only (falls back to provider.defaultModel) */
+  model?: string
+}
+
+export interface CloudSettings {
+  stt: CapabilityMode
+  embeddings: CapabilityMode
+  llm: CapabilityMode
+}
+
+export interface ProviderSummary extends ProviderConfig {
+  /** whether an API key is stored (never the key itself) */
+  hasKey: boolean
+}
+
 export interface AnswerCard {
   id: string
   question: string
@@ -145,6 +180,15 @@ export interface RendererApi {
   settingsSet(
     patch: Partial<Pick<SettingsState, 'whisperModel' | 'embeddingModel' | 'language' | 'overlayOpacity'>>,
   ): Promise<void>
+  /** Cloud / API provider management (keys via DPAPI; never returned raw). */
+  providersList(): Promise<ProviderSummary[]>
+  providersSave(config: ProviderConfig): Promise<void>
+  providersDelete(id: string): Promise<void>
+  providersSetKey(id: string, key: string): Promise<void>
+  providersDeleteKey(id: string): Promise<void>
+  providersTest(id: string): Promise<{ ok: boolean; detail: string }>
+  cloudSettingsGet(): Promise<CloudSettings>
+  cloudSettingsSet(patch: Partial<CloudSettings>): Promise<CloudSettings>
   openSetup(): Promise<void>
   closeSetup(): Promise<void>
 }

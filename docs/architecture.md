@@ -153,6 +153,36 @@ mic device ──────┘                              400 ms endpointing
   verification inside Electron) and `npm run seed:library` (fixture JD+CV into
   the real library for UI testing).
 
+## Cloud / API foundation (local + api)
+
+Adds an optional cloud layer on top of the local-only M1–M4 stack — **no
+rewrite**: local stays the default, cloud is opt-in per capability with
+automatic fallback.
+
+- **Generic OpenAI-compatible client** (`electron/providers/openaiCompatible.ts`):
+  chat / embeddings / audio-transcriptions against any OpenAI-dialect endpoint.
+  Covers OpenAI, Groq, OpenRouter, Anthropic (compat), Mistral, Together,
+  Fireworks, DeepSeek, xAI and local servers (Ollama, LM Studio, vLLM,
+  llama.cpp-server) by base-URL + model alone — "any AI API key" in practice.
+  Providers with a different wire shape plug in as extra adapters in the
+  registry (e.g. Deepgram native STT). Unit-tested with a mocked fetch.
+- **SecureStore** (`electron/secureStore.ts`): API keys encrypted with
+  Electron `safeStorage` (Windows DPAPI) before touching the SQLite file; only
+  the main process decrypts, the renderer sees a `hasKey` flag, never key
+  material.
+- **ProviderService**: per-capability routing (`local` | `cloud` + provider +
+  model), preset/custom provider configs, key management, client resolution.
+  Local is the default for every capability.
+- **Wiring**: STT routes cloud→local (`transcribeUtterance`); embeddings pick a
+  cloud or local embedder (`getEmbedder`). Embedding cache keys are namespaced
+  by embedder identity (`local:<dir>` / `cloud:<provider>:<model>`) and gap
+  search filters to the active embedder's dimension — switching models never
+  reuses stale/mixed vectors.
+- **Settings UI → Cloud / API**: capability routing + provider management
+  (presets + custom, key entry, connection Test).
+- **Chat/completions client is built + tested but not yet wired** — the M5
+  answer engine will consume it. No new npm dependencies (global fetch/FormData).
+
 ## Stealth constraints (non-negotiable, enforced in `electron/main.ts`)
 
 1. `win.setContentProtection(true)` on create and re-asserted on show.

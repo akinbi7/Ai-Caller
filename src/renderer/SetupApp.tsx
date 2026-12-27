@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { DocKind, GapsResult, LibProgress, LibraryDoc, SettingsState } from '../shared/ipc'
+import CloudApiSettings from './CloudApiSettings'
 
 /**
  * M4 setup window: library management (Add CV / Add job description),
@@ -329,6 +330,7 @@ function SettingsView(props: {
   const whisperCurrent = settings.whisperModel.replace(/^models\//, '')
   return (
     <div className="setup-settings">
+      <CloudApiSettings />
       <div className="setup-field">
         <label>Whisper STT model</label>
         {settings.whisperModels.length ? (
