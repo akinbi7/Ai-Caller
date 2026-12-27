@@ -30,8 +30,10 @@ New-Item -ItemType Directory -Force -Path $dir, $modelDir | Out-Null
 Write-Host "downloading $Asset ($Tag)..."
 # -sS: silent progress (curl writes the progress bar to stderr, which PS 5.1
 # turns into a terminating NativeCommandError when output is redirected).
+# Retries + stall-detection: CI egress to release/CDN hosts is transient-flaky
+# on large files; -f makes HTTP errors retryable instead of saving a bad page.
 $ErrorActionPreference = 'Continue'
-curl.exe -sS -L --connect-timeout 20 -o $zip $ZipUrl
+curl.exe -sS -f -L --connect-timeout 30 --retry 5 --retry-delay 5 --retry-all-errors --speed-time 120 --speed-limit 500 -o $zip $ZipUrl
 $curlExit = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 if ($curlExit -ne 0) { throw "curl failed ($curlExit)" }
@@ -55,7 +57,7 @@ if (-not (Test-Path $cli)) { throw 'whisper-cli.exe not found after extract' }
 if (-not (Test-Path $modelPath) -or (Get-Item $modelPath).Length -lt 5000000) {
   Write-Host "downloading model $Model..."
   $ErrorActionPreference = 'Continue'
-  curl.exe -sS -L --connect-timeout 20 -o $modelPath $ModelUrl
+  curl.exe -sS -f -L --connect-timeout 30 --retry 5 --retry-delay 5 --retry-all-errors --speed-time 120 --speed-limit 500 -o $modelPath $ModelUrl
   $curlExit = $LASTEXITCODE
   $ErrorActionPreference = 'Stop'
   if ($curlExit -ne 0) { throw "model curl failed ($curlExit)" }

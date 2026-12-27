@@ -21,7 +21,7 @@ $ErrorActionPreference = 'Continue'
 $ok = $false
 foreach ($u in $onnxUrls) {
   Write-Host "trying ONNX: $u"
-  curl.exe -sS -f -L --connect-timeout 20 -o (Join-Path $dir 'model.onnx') $u
+  curl.exe -sS -f -L --connect-timeout 30 --retry 5 --retry-delay 5 --retry-all-errors --speed-time 120 --speed-limit 500 -o (Join-Path $dir 'model.onnx') $u
   if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $dir 'model.onnx')) -and (Get-Item (Join-Path $dir 'model.onnx')).Length -gt 10000000) {
     $ok = $true
     break
@@ -32,7 +32,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $ok) { throw 'could not download the ONNX model from any candidate URL' }
 
 Write-Host 'downloading vocab.txt ...'
-curl.exe -sS -f -L --connect-timeout 20 -o (Join-Path $dir 'vocab.txt') $vocabUrl
+curl.exe -sS -f -L --connect-timeout 30 --retry 5 --retry-delay 5 --retry-all-errors --speed-time 120 --speed-limit 500 -o (Join-Path $dir 'vocab.txt') $vocabUrl
 if ($LASTEXITCODE -ne 0) { throw 'vocab.txt download failed' }
 
 $onnxMb = [math]::Round((Get-Item (Join-Path $dir 'model.onnx')).Length / 1MB, 1)
