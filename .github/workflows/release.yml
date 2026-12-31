@@ -51,3 +51,13 @@ jobs:
         run: npx electron-builder --win --x64 --publish always
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Safety net: keep the built installer on the run even if the release
+      # publish step misbehaves, so it can never be lost to a runner teardown.
+      - name: Upload installer artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Meeting-Notes-Setup
+          path: release/*.exe
+          if-no-files-found: warn
