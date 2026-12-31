@@ -3,7 +3,10 @@ import { EventEmitter } from 'node:events'
 /**
  * Silero VAD (onnxruntime-node) endpointing engine — sequence-model variant.
  *
- * Spec: 400 ms endpointing, 500 ms pre-roll so onsets aren't clipped.
+ * Spec: 1.5 s endpointing, 500 ms pre-roll so onsets aren't clipped. Endpointing
+ * is deliberately short so the transcript appears fast; the "is the question
+ * finished?" gate in main.ts joins mid-sentence fragments, so a short endpoint
+ * no longer chops a question into pieces.
  * Input: 16 kHz mono s16le frames of 320 samples (20 ms).
  *
  * Uses silero_vad_16k_sequence.onnx — the batched export of the same
@@ -31,7 +34,7 @@ export type VadEvent =
 const WINDOW = 512 // Silero frame at 16 kHz (32 ms)
 const CONTEXT = 64 // context samples preceding each frame
 const THRESHOLD = 0.5
-const ENDPOINT_MS = 400
+const ENDPOINT_MS = 1500
 const PREROLL_FRAMES = 25 // 25 x 20 ms = 500 ms pre-roll
 const BLOCK_MIN = 2 // windows per ONNX call, lower bound
 const BLOCK_MAX = 16 // windows per ONNX call, upper bound

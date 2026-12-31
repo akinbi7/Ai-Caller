@@ -94,3 +94,57 @@ export function extractRequirements(jdText: string, maxItems = 30): Requirement[
 
   return collected.slice(0, maxItems)
 }
+
+/* ---- wireframe gap-card enrichment: frequency, priority, action ---- */
+
+const STOPWORDS = new Set([
+  'the', 'a', 'an', 'and', 'or', 'but', 'of', 'to', 'in', 'for', 'with', 'on', 'at', 'by', 'from',
+  'as', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'you', 'your', 'our', 'we', 'their',
+  'they', 'it', 'its', 'this', 'that', 'these', 'those', 'will', 'would', 'should', 'could', 'can',
+  'may', 'might', 'must', 'shall', 'able', 'ability', 'experience', 'experienced', 'years', 'year',
+  'strong', 'strongly', 'good', 'great', 'excellent', 'solid', 'deep', 'knowledge', 'understanding',
+  'using', 'use', 'used', 'work', 'working', 'plus', 'also', 'well', 'proven', 'demonstrated',
+])
+
+function tokens(text: string): string[] {
+  return (text.toLowerCase().match(/[a-z][a-z0-9+#.\-]{2,}/g) ?? []).filter((t) => !STOPWORDS.has(t))
+}
+
+/**
+ * How often a requirement's keywords recur across the job description — a
+ * "mentioned N times in the role" proxy for how much the role asks for it.
+ */
+export function mentionFrequency(requirement: string, jdText: string): number {
+  const keys = [...new Set(tokens(requirement))]
+  if (!keys.length) return 0
+  const hay = jdText.toLowerCase()
+  let count = 0
+  for (const k of keys) {
+    const re = new RegExp(`\\b${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g')
+    count += (hay.match(re) ?? []).length
+  }
+  return count
+}
+
+export type GapPriority = 'high' | 'medium' | 'low'
+
+/** Priority = how much the role asks for it x how little the resume proves it. */
+export function gapPriority(status: GapStatus, frequency: number): GapPriority | undefined {
+  if (status === 'matched') return undefined
+  if (status === 'missing') return frequency >= 3 ? 'high' : 'medium'
+  return frequency >= 5 ? 'high' : frequency >= 2 ? 'medium' : 'low'
+}
+
+/** A short salient phrase from a requirement, for action templates. */
+export function keyPhrase(requirement: string, max = 5): string {
+  const keys = tokens(requirement).slice(0, max)
+  return keys.length ? keys.join(' ') : requirement.trim().replace(/\s+/g, ' ').slice(0, 48)
+}
+
+/** One clear next action for a gap (matched skills get none). */
+export function gapAction(requirement: string, status: GapStatus): string | undefined {
+  if (status === 'matched') return undefined
+  const k = keyPhrase(requirement)
+  if (status === 'missing') return `Add a project, course, or work sample that shows ${k}.`
+  return `Strengthen the evidence for ${k} with one concrete example.`
+}

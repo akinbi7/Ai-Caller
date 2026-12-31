@@ -76,6 +76,8 @@ export interface LibraryDoc {
   ingestedAt: number
   /** JD only: the document gap analysis runs against */
   active: boolean
+  /** JD only: optional company name shown under the role title */
+  company?: string
 }
 
 export interface LibProgress {
@@ -160,6 +162,25 @@ export interface AnswerCard {
   mode: 'auto' | 'manual' | 'shorter' | 'expand'
 }
 
+/** One recorded call session (the past-calls list in Call sessions). */
+export interface SessionRecord {
+  id: number
+  startedAt: number
+  endedAt: number | null
+  jdTitle: string | null
+  lines: number
+  answers: number
+}
+
+/** A call scheduled ahead of time. */
+export interface ScheduledCall {
+  id: number
+  title: string
+  jdId: number | null
+  scheduledAt: number
+  note: string | null
+}
+
 /** Renderer -> main */
 export interface RendererApi {
   capabilities(): Promise<Capabilities>
@@ -169,17 +190,28 @@ export interface RendererApi {
     pipelineStatus: PipelineStatus
     vadState: VadState
     transcript: TranscriptLine[]
+    overlayDocked: boolean
   }>
   hideOverlay(): Promise<boolean>
   showOverlay(): Promise<boolean>
   setOpacity(v: number): Promise<void>
   setClickThrough(on: boolean): Promise<boolean>
+  /** Collapse the overlay card to a small dock (the session keeps running), or restore the card. */
+  setDocked(docked: boolean): Promise<boolean>
   /** M6 session lifecycle — capture/answering active only in 'live' */
   sessionStart(): Promise<SessionState>
   sessionPause(): Promise<SessionState>
   sessionResume(): Promise<SessionState>
   sessionEnd(): Promise<SessionState>
   sessionGet(): Promise<SessionState>
+  /** End the session, close the overlay card, and return to the launch window. */
+  endSessionAndReturn(): Promise<void>
+  /** Call sessions: past-call history and scheduling. */
+  sessionsList(): Promise<SessionRecord[]>
+  sessionsRemove(id: number): Promise<void>
+  scheduleList(): Promise<ScheduledCall[]>
+  scheduleAdd(call: { title: string; jdId: number | null; scheduledAt: number; note?: string }): Promise<void>
+  scheduleRemove(id: number): Promise<void>
   answerNow(): Promise<void>
   answerShorter(): Promise<void>
   answerExpand(): Promise<void>
@@ -190,6 +222,10 @@ export interface RendererApi {
   libList(): Promise<LibraryDoc[]>
   /** opens the native file dialog and ingests the chosen files */
   libAdd(kind: DocKind): Promise<void>
+  /** In-app modal: ingest pasted text (resume / note / role) with optional title + company. */
+  libAddText(kind: DocKind, doc: { title?: string; company?: string; text: string }): Promise<void>
+  /** In-app modal: ingest a file chosen in the page (buffer + name) with optional title + company. */
+  libAddFile(kind: DocKind, meta: { title?: string; company?: string }, fileName: string, data: ArrayBuffer): Promise<void>
   libRemove(id: number): Promise<void>
   libReingest(id: number): Promise<void>
   libSetActiveJd(id: number): Promise<void>
@@ -210,6 +246,8 @@ export interface RendererApi {
   cloudSettingsSet(patch: Partial<CloudSettings>): Promise<CloudSettings>
   openSetup(): Promise<void>
   closeSetup(): Promise<void>
+  /** Setup window "Start Meeting": open the overlay and hide the setup window. */
+  startMeeting(): Promise<void>
 }
 
   /** Main -> renderer push events */
@@ -219,10 +257,13 @@ export interface MainEvents {
   'answer:delta': (card: AnswerCard) => void
   'answer:done': (card: AnswerCard) => void
   'overlay:clickthrough': (on: boolean) => void
+  'overlay:docked': (docked: boolean) => void
   'gap:update': (gap: GapItem[]) => void
   'vad:state': (state: VadState) => void
   'pipeline:status': (status: PipelineStatus) => void
   'session:state': (state: SessionState) => void
+  /** Emitted when cloud STT fails (detail = the error) or recovers (empty string). */
+  'stt:warning': (detail: string) => void
   'lib:progress': (p: LibProgress) => void
   'lib:changed': () => void
 }
@@ -231,6 +272,12 @@ export interface GapItem {
   requirement: string
   status: 'matched' | 'partial' | 'missing'
   bridge?: string
+  /** wireframe gap card: how much the role asks for it x how little the resume proves it */
+  priority?: 'high' | 'medium' | 'low'
+  /** how often the requirement's keywords recur in the job description */
+  frequency?: number
+  /** one clear next action for the gap */
+  action?: string
 }
 
 declare global {

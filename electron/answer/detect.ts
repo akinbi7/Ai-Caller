@@ -72,3 +72,20 @@ export function evaluateUtterance(raw: string): QuestionVerdict {
   // 4. Otherwise it's a statement / fragment — skip.
   return { answer: false, question: '', reason: 'not a question' }
 }
+
+/**
+ * Classify the head of a streamed auto-answer. In auto mode the LLM decides
+ * whether the utterance is a genuine question: it replies with exactly "SKIP"
+ * for non-questions, so no card is shown. Because the reply streams token by
+ * token the head can be a *partial* "SKIP" — we wait instead of misfiring.
+ *  - 'skip'         definitely a SKIP  → show no card
+ *  - 'partial-skip' could become SKIP  → wait for more tokens
+ *  - 'answer'       a real answer      → show the card
+ */
+export function classifyAnswerHead(acc: string): 'skip' | 'partial-skip' | 'answer' {
+  const head = (acc ?? '').replace(/^\s+/, '')
+  if (!head) return 'partial-skip'
+  if (/^skip\b/i.test(head)) return 'skip'
+  if ('SKIP'.startsWith(head.toUpperCase())) return 'partial-skip'
+  return 'answer'
+}

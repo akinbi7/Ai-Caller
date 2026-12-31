@@ -250,6 +250,7 @@ export class OpenAiCompatibleClient implements ProviderClient {
     form.append('file', new Blob([new Uint8Array(audio)]), 'audio.wav')
     form.append('model', model)
     if (opts.language) form.append('language', opts.language)
+    if (opts.prompt) form.append('prompt', opts.prompt) // prime continuity + spell domain words right
     form.append('response_format', 'text')
     const res = await this.post('/audio/transcriptions', form, true)
     const text = await res.text()

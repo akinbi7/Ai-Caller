@@ -1,32 +1,74 @@
-# Ai Caller — private interview copilot (Windows)
+# Meeting Notes — free, private interview copilot for Windows
 
 [![Latest release](https://img.shields.io/github/v/release/akinbi7/Ai-Caller?color=2ea44f&label=release)](https://github.com/akinbi7/Ai-Caller/releases/latest)
 
-Live transcript + cue-card answers for your own interviews, rendered in an overlay
-that is invisible to screen share, hidden from the taskbar/Alt-Tab, and one panic
-hotkey away from gone.
+**A free, open-source alternative to Parakeet AI** — live transcript and
+cue-card answers for your own interviews, rendered in an overlay that is
+invisible to screen share, hidden from the taskbar/Alt-Tab, and one panic hotkey
+away from gone. On top of the live copilot it ships a full **career workspace**:
+resume library, skill-gap analysis, roles, and call scheduling — no
+subscription, no account, and nothing leaves your machine unless you explicitly
+connect a cloud API.
 
-> **v0.1.0 is out** — all seven milestones are complete and working. Grab the
-> installer below, or read [docs/architecture.md](docs/architecture.md) for the
-> design.
+> **v0.2.0 is out** — a rebuilt interface, call sessions with scheduling, and a
+> docked overlay. See [What's new](#whats-new-in-020). Grab the installer below,
+> or read [docs/architecture.md](docs/architecture.md) for the design.
 
 ## ⬇️ Download for Windows
 
 **[⬇️ Download the latest release](https://github.com/akinbi7/Ai-Caller/releases/latest)**
 
-On the release page, pick the file that fits:
-
-| File | Type | Use it when… |
-|---|---|---|
-| **`Meeting-Notes-Setup-0.1.0.exe`** | Installer (~326 MB) | You want it installed with a Start-menu shortcut — **most people** |
-| **`Meeting-Notes-0.1.0.exe`** | Portable (~326 MB) | You'd rather run a single file with nothing installed |
-
-Everything it needs — whisper.cpp, the embedding + VAD models, the audio sidecar —
-is bundled, so it runs **fully offline**, out of the box.
+The release ships **one file**: `Meeting-Notes-Setup-<version>.exe`, the
+installer. Everything it needs — whisper.cpp, the embedding + VAD models, the
+audio sidecar — is bundled, so it runs **fully offline**, out of the box.
 
 > **First launch:** the app isn't code-signed, so Windows SmartScreen may show
-> *"Windows protected your PC"* — choose **More info → Run anyway**. That's normal
-> for unsigned software. Your audio, CV, and notes never leave your machine.
+> *"Windows protected your PC"* — choose **More info → Run anyway**. That's
+> normal for unsigned software. Your audio, CV, and notes never leave your
+> machine.
+
+## Why a free alternative to Parakeet AI?
+
+- **Free and open source** — MIT licensed. No seats, no tiers, no feature
+  paywall. Audit it, extend it, fork it.
+- **Private by construction** — local speech-to-text and local embeddings by
+  default, an overlay excluded from screen capture, and API keys encrypted with
+  Windows DPAPI. Cloud providers are optional, per task.
+- **More than live help** — the same app holds your resume library, skill-gap
+  analysis, saved roles, and scheduled calls, so preparation and the interview
+  itself live in one place.
+- **Your models, your machine** — run everything local, or point any task at any
+  OpenAI-compatible provider (OpenAI, Groq, OpenRouter, Ollama, LM Studio, …).
+
+## What's new in 0.2.0
+
+- **Rebuilt interface** — the setup window is now a guided career workspace
+  (sidebar, active-role switcher, step-by-step flow, explanation rails) and the
+  overlay is a clean **two-lane card**: live transcript on the left, stacked
+  cue-card answers on the right.
+- **Call sessions** — a new section records every call (when it ran, duration,
+  transcript lines, answers given — **counts only, never audio**) and lets you
+  **schedule calls ahead of time**; the app raises a Windows reminder while it
+  is running. The **Start meeting** button lives here.
+- **Docked overlay** — closing the card (✕) **docks** it instead of hiding the
+  session: the call keeps running, answers are kept, and you reopen or end from
+  the dock. **End session** from the dock returns you to the main window.
+- **Answer button** — the overlay top bar has an explicit **Answer** button
+  (same action as `Ctrl+Alt+A`) while a session is live.
+- **Add documents your way** — resumes, notes, and roles can be **pasted as
+  text** or added through an in-app file dialog, each with a title and optional
+  company. A new role becomes active immediately, so the next analysis is
+  always fresh.
+- **Richer skill-gap analysis** — every gap carries a **priority**, how often
+  the role mentions it, and **one concrete next action**. Results show a match
+  score, matched skills, gap cards, and a "do this first" card. Analysis is
+  **explicit** ("Analyze now") and results clear automatically when your
+  documents or active role change.
+- **Settings reworked** — task-first routing (Speech to text / Embeddings /
+  Answers — each *On this device* or *Cloud API*) and provider cards with
+  Connected / No-key state, Test, and Remove.
+- **Single release artifact** — releases now ship **one installer**; the old
+  setup + portable pair is gone.
 
 ## What it does
 
@@ -36,53 +78,59 @@ is bundled, so it runs **fully offline**, out of the box.
   (start / pause / resume / end), so nothing is heard between interviews.
   **Interviewer-only** — your own mic is never opened.
 - Runs **voice activity detection locally** (Silero VAD on onnxruntime-node):
-  400 ms endpointing, 500 ms pre-roll so sentence onsets aren't clipped.
+  2.5 s endpointing so a whole question stays in one utterance — natural pauses
+  no longer chop it into fragments — plus 500 ms pre-roll so onsets aren't clipped.
 - Transcribes the interviewer **locally** with whisper.cpp (`tiny.en` by default):
   live transcript lines, ~1.5 s per utterance on CPU. **No API keys, no cloud,
   nothing leaves the machine.** The model is a one-command swap (below), or route
   STT to a cloud provider (e.g. Groq Whisper) in Settings.
-- Shows a **live "speaking" indicator** in the overlay — a THEM dot plus a
-  listening/reconnecting status tag.
-- Builds a **local document library** (CV, job descriptions, notes) — chunked,
-  embedded with a local MiniLM model, stored in SQLite — and runs
-  **skill-gap analysis**: each JD requirement is matched against your evidence
-  and classified matched / partial / missing, with the best evidence snippet as
-  a "bridge". Live in a dedicated setup window and the overlay gap panel.
+- **Auto answer engine**: waits for the interviewer to finish a question, then the
+  LLM judges whether it's a genuine one — **however it's phrased** — and answers it
+  (small talk and statements are skipped). It retrieves the most relevant parts of
+  your library (profile card always prepended) and streams **cue-card bullets**
+  onto the overlay, grounded in your real CV/JD. Trigger it automatically or with
+  the Answer button / `Ctrl+Alt+A`.
+- **Career workspace** — a local document library (resumes, supporting notes,
+  job descriptions), chunked, embedded with a local MiniLM model, stored in
+  SQLite — plus **skill-gap analysis** that compares your primary resume with the
+  active role and explains every match and gap with evidence.
+- **Call sessions** — every session is recorded locally (counts only); schedule
+  upcoming calls and get a reminder while the app runs.
 - **Local + cloud, your choice**: every AI feature — STT, embeddings, and answers
   — runs on free local models by default, or on any OpenAI-compatible cloud API
   you point it at (OpenAI, Groq, OpenRouter, NVIDIA NIM, Anthropic, Mistral,
   Together, Ollama, LM Studio, …). Keys are stored encrypted; failed cloud calls
   fall back to local automatically.
-- **Auto answer engine**: detects the interviewer's genuine questions (skipping
-  small talk), retrieves the most relevant parts of your library (profile card
-  always prepended), and streams **cue-card bullets** onto the overlay — grounded
-  in your real CV/JD, 3–5 bullets with concrete metrics. No manual trigger needed.
 
-## Milestones
+## Career workspace
 
-| # | Milestone | Status |
-|---|---|---|
-| M1 | Shell + stealth overlay (capture-excluded, no taskbar/Alt-Tab, panic hotkey) | ✅ done |
-| M2 | AudioTap sidecar + Silero VAD + live speaking indicator | ✅ done |
-| M3 | STT + transcript + reconnect (local whisper.cpp, no API keys) | ✅ done |
-| M4 | Ingestion + retrieval + profile card + gap analysis (local embeddings, SQLite) | ✅ done |
-| M5 | Answer engine (question detection + retrieval + streamed cue cards) | ✅ done |
-| M6 | Session lifecycle (start/pause/resume/end) + pause/resume hotkey | ✅ done |
-| M7 | Packaging + onboarding + publishing | ✅ done |
+The setup window (the app's home) is a guided workspace with five sections:
+
+- **Skill gaps** — a 3-step flow (resume → role → gaps). *Analyze now* compares
+  your primary resume with the active role and returns the match score, matched
+  skills, prioritized gap cards, and the first thing to fix.
+- **Resumes & notes** — your primary resume (starred) plus supporting notes;
+  add by paste or file.
+- **Job descriptions** — saved roles; the active one drives the analysis.
+- **Call sessions** — Start meeting, schedule ahead, review past calls.
+- **Settings** — per-task routing (local/cloud) and provider keys.
+
+The overlay's **Setup** button reopens the workspace anytime. The panic hotkey
+(`Ctrl+Shift+Space`) hides the overlay **and** the workspace — one keystroke
+clears everything visible before you share your screen.
 
 ## Privacy & providers
 
 - **Local by default.** Voice detection, speech-to-text (whisper.cpp), and
   embeddings (MiniLM) all run on-device — no audio is written to disk, documents
   never leave your machine, and no API keys are needed.
-- **Cloud APIs are optional.** Settings → **Cloud / API** routes speech-to-text
-  and embeddings to any OpenAI-compatible provider or custom endpoint. You paste
-  your own key; it's encrypted via Windows DPAPI (Electron `safeStorage`) — never
+- **Cloud APIs are optional.** Settings routes each task — speech-to-text,
+  embeddings, answers — to this device or a cloud provider. You paste your own
+  key; it's encrypted via Windows DPAPI (Electron `safeStorage`) — never
   plaintext, never in the repo. The renderer only ever sees a "key stored" flag.
   If a cloud call fails, the app falls back to local automatically.
-- The **answer engine** routes through the same foundation: answers run on a cloud
-  LLM (e.g. Groq) or a local one, with the same DPAPI-encrypted keys and automatic
-  local fallback.
+- **Call history stays put.** Past calls keep counts only — length, transcript
+  lines, answers — never audio, and only on your machine.
 
 ## Requirements
 
@@ -99,7 +147,7 @@ npm install
 npm run fix:sqlite      :: Electron-ABI native binding for better-sqlite3 (required after every npm install)
 npm run fetch:whisper   :: whisper.cpp CLI + tiny.en model -> resources\whisper\
 npm run fetch:embedder  :: MiniLM embedding model -> resources\models\embeddings\
-npm run dev             :: Vite + Electron with hot reload (opens the setup window on first run)
+npm run dev             :: Vite + Electron with hot reload (opens the workspace on first run)
 ```
 
 Building the audio sidecar needs the .NET 8 SDK: `npm run dev` does not build
@@ -128,33 +176,8 @@ then point the app at it with the `WHISPER_MODEL` env var, or a
 Relative model paths resolve against `resources\whisper\`. `WHISPER_EXE` /
 `WHISPER_LANG` override the binary and language the same way. `tiny.en` is
 fast but drops some words; `small.en`/`medium` are noticeably more accurate
-at higher latency.
-
-The setup window's **Settings** section exposes both model pickers (plus
-language and overlay opacity) — no env vars or config files needed for normal
-use.
-
-## Setup window
-
-The app opens a normal (non-stealth) setup window for library management, and
-auto-opens it on first run when the library is empty. The overlay's ⚙ button
-reopens it anytime. Four sections:
-
-- **Add CV** — ingest your CV, supporting notes, and an optional `profile.md`
-  career card (always prepended to answer context in M5). `.pdf` / `.md` /
-  `.txt`, multi-select, embeddings cached by content hash (re-ingesting
-  identical content is free).
-- **Add job description** — same flow, tagged as JD. Several JDs can be
-  stored; the active one (◎) drives gap analysis. Adding a JD triggers
-  analysis automatically.
-- **Skill gaps** — coverage bar (matched / partial / missing) + one row per
-  requirement with its best evidence "bridge" from your CV/notes.
-- **Settings** — Cloud / API routing + provider management (keys, presets,
-  custom endpoints), then Whisper model, embedding model, language, overlay
-  opacity, library folder.
-
-The panic hotkey (`Ctrl+Shift+Space`) hides the overlay **and** the setup
-window — one keystroke clears everything visible before you share your screen.
+at higher latency. The workspace's **Settings** section exposes the model
+picker — no env vars or config files needed for normal use.
 
 ## Tests & verification
 
@@ -165,16 +188,14 @@ node scripts\probe-vad.mjs 16000     :: VAD end-to-end probe (speaks via Windows
 npm run probe:library                :: library end-to-end probe (ingest -> cache -> search -> gaps)
 ```
 
-## Package (portable / installer) — build from source
+## Package — build from source
 
-> Just want to **use** the app? Grab a prebuilt installer from the
+> Just want to **use** the app? Grab the prebuilt installer from the
 > [Releases page](https://github.com/akinbi7/Ai-Caller/releases/latest) — see the
-> **Download** section at the top of this README. The commands below build it
-> from source yourself.
+> **Download** section at the top. The commands below build it from source.
 
 ```bat
-npm run dist      :: portable x64 exe -> release\
-npm run build:win :: NSIS installer + portable exe
+npm run build:win :: NSIS installer -> release\
 ```
 
 Everything the app needs ships inside the package via electron-builder
@@ -185,10 +206,11 @@ onnxruntime-node) are rebuilt for the Electron ABI and unpacked from the asar.
 The app resolves these at runtime in both dev and packaged layouts
 (`electron/audio/paths.ts`).
 
-**Releasing**: push a `v*` tag and `.github/workflows/release.yml` builds on
-windows-latest and publishes both installers to a GitHub Release. The app is
-**unsigned** (no code-signing certificate), so Windows SmartScreen shows a
-"Weak publisher" / "run anyway" prompt on first launch — that's expected.
+**Releasing**: bump the version in `package.json`, push a matching `v*` tag, and
+`.github/workflows/release.yml` builds on windows-latest and publishes the
+single installer to a GitHub Release. The app is **unsigned** (no code-signing
+certificate), so Windows SmartScreen shows a "Weak publisher" / "run anyway"
+prompt on first launch — that's expected.
 
 ## Hotkeys (defaults)
 
@@ -197,6 +219,7 @@ windows-latest and publishes both installers to a GitHub Release. The app is
 | `Ctrl+Shift+Space` | Panic — hide overlay instantly |
 | `Ctrl+Shift+X` | Toggle click-through mode |
 | `Ctrl+Alt+P` | Pause / resume the session |
+| `Ctrl+Alt+A` | Answer the latest question now |
 
 ## Content-protection caveats
 
@@ -212,9 +235,9 @@ windows-latest and publishes both installers to a GitHub Release. The app is
 ```
 electron/          main process: overlay window, hotkeys, IPC, audio pipeline
   audio/           sidecar spawn + path resolution, pipe client, Silero VAD engine
-  library/         M4: SQLite store, chunker, readers, MiniLM embedder, ingest,
+  library/         SQLite store, chunker, readers, MiniLM embedder, ingest,
                    search, gap analysis (Electron-free except the native DB)
-src/renderer/      overlay UI + setup window (React, one bundle, ?win=setup)
+src/renderer/      workspace + overlay UI (React, one bundle, ?win=setup)
 src/shared/        typed IPC contract shared by main and renderer
 sidecar/AudioTap/  .NET 8 + NAudio source: loopback + mic capture, format conversion
 resources/         AudioTap.exe (built), Silero VAD model (committed),
@@ -225,9 +248,9 @@ docs/              architecture + milestone notes
 
 ## Third-party components
 
-Electron, React, Vite, TypeScript, NAudio, .NET, onnxruntime-node, and the
-Silero VAD model — see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the
-full list with licenses.
+Electron, React, Vite, TypeScript, NAudio, .NET, onnxruntime-node, IBM Plex
+(SIL Open Font License), and the Silero VAD model — see
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the full list with licenses.
 
 ## License
 

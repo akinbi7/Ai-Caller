@@ -2,7 +2,14 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { GapItem } from '../../src/shared/ipc'
 import type { Embedder } from './embedder'
-import { classifyScore, extractRequirements, type GapStatus } from './gaps'
+import {
+  classifyScore,
+  extractRequirements,
+  mentionFrequency,
+  gapPriority,
+  gapAction,
+  type GapStatus,
+} from './gaps'
 import { topK, type SearchCandidate, type SearchHit } from './search'
 import type { LibraryDb } from './db'
 
@@ -32,23 +39,23 @@ function truncate(text: string, max: number): string {
   return t.length <= max ? t : `${t.slice(0, max - 1).trimEnd()}…`
 }
 
-function buildRow(requirement: string, status: GapStatus, hit?: SearchHit): GapItem {
+function buildRow(requirement: string, status: GapStatus, hit: SearchHit | undefined, frequency: number): GapItem {
+  const priority = gapPriority(status, frequency)
+  const action = gapAction(requirement, status)
+  let bridge: string | undefined
   if (status === 'missing') {
-    return {
-      requirement,
-      status,
-      bridge: 'No matching evidence in your library - prep a learning-plan answer.',
-    }
+    bridge = 'Not found in your resume.'
+  } else if (!hit) {
+    bridge = 'No matching evidence in your library.'
+  } else {
+    const label = KIND_LABEL[hit.kind] ?? hit.kind
+    const snippet = truncate(hit.text, status === 'partial' ? 120 : 160)
+    bridge =
+      status === 'partial'
+        ? `Partly shown — ${label} (${hit.title}): "${snippet}"`
+        : `${label} (${hit.title}): "${snippet}"`
   }
-  if (!hit) {
-    return { requirement, status, bridge: 'No matching evidence in your library.' }
-  }
-  const label = KIND_LABEL[hit.kind] ?? hit.kind
-  return {
-    requirement,
-    status,
-    bridge: `${label} (${hit.title}): "${truncate(hit.text, 160)}"`,
-  }
+  return { requirement, status, bridge, priority, frequency, action }
 }
 
 export async function analyzeGaps(deps: {
@@ -118,7 +125,8 @@ export async function analyzeGaps(deps: {
     const score = hit ? hit.score : 0
     const status = classifyScore(score)
     counts[status]++
-    rows.push(buildRow(requirements[i].text, status, hit))
+    const frequency = mentionFrequency(requirements[i].text, jdText)
+    rows.push(buildRow(requirements[i].text, status, hit, frequency))
     scores.push(score)
   }
 
@@ -129,6 +137,9 @@ export async function analyzeGaps(deps: {
       status: r.status,
       bridge: r.bridge ?? null,
       score: scores[i],
+      priority: r.priority ?? null,
+      frequency: r.frequency ?? null,
+      action: r.action ?? null,
     })),
     analyzedAt,
   )

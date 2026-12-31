@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen, Menu } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen, Menu, Notification } from 'electron'
 import * as os from 'node:os'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -26,12 +26,11 @@ import type { VadEvent } from './audio/vad'
 import { analyzeGaps } from './library/analyze'
 import { createEmbedder, type Embedder } from './library/embedder'
 import { LibraryDb, type DocRow } from './library/db'
-import { ingestFile } from './library/ingest'
+import { ingestFile, ingestText } from './library/ingest'
 import { buildWav } from './audio/wav'
 import { ProviderService } from './providers/service'
 import type { ProviderClient } from './providers/types'
 import { AnswerEngine } from './answer/engine'
-import { evaluateUtterance } from './answer/detect'
 
 /**
  * Open Ai caller — main process.
@@ -41,12 +40,22 @@ import { evaluateUtterance } from './answer/detect'
 
 const APP_TITLE = 'Meeting Notes'
 
+// Dev/debug: when set, the app answers this one question headlessly (writes
+// %TEMP%\mn-preview-answer.txt and exits) instead of starting normally.
+const PREVIEW_QUESTION = process.env.MN_PREVIEW_QUESTION || ''
+
+// Set while the app is quitting so window 'closed' handlers don't reopen windows.
+let appQuitting = false
+
 // ---- Single-instance lock (stealth module 6) ----
-if (!app.requestSingleInstanceLock()) {
-  app.quit()
-  process.exit(0)
+// Skipped in preview mode so a headless preview can run alongside a live app.
+if (!PREVIEW_QUESTION) {
+  if (!app.requestSingleInstanceLock()) {
+    app.quit()
+    process.exit(0)
+  }
+  app.on('second-instance', () => showOverlay())
 }
-app.on('second-instance', () => showOverlay())
 
 // No application menu (keeps Alt-menu behaviour quiet, no taskbar preview items).
 Menu.setApplicationMenu(null)
@@ -66,6 +75,9 @@ const CONTENT_PROTECTION_SUPPORTED = OS_BUILD >= CONTENT_PROTECTION_MIN_BUILD
 
 // ---- Overlay window ----
 let overlay: BrowserWindow | null = null
+/** Dock state: the card is collapsed to a small dock; the session keeps running. */
+let overlayDocked = false
+let overlayFullBounds: { x: number; y: number; width: number; height: number } | null = null
 let clickThrough = false
 
 // ---- M2 audio pipeline (sidecar -> pipe -> Silero VAD) ----
@@ -97,21 +109,37 @@ async function preparePipeline(): Promise<void> {
 const stt = new WhisperStt()
 const transcript: TranscriptLine[] = []
 const TRANSCRIPT_MAX_LINES = 200
+// Fold consecutive same-speaker fragments this close together into ONE line, so
+// a question cut by a thinking pause doesn't "break" into separate lines.
+const MERGE_WINDOW_MS = 10000
 
-function appendTranscript(source: TranscriptLine['source'], text: string): void {
-  transcript.push({
-    id: `${Date.now()}-${transcript.length}`,
-    source,
-    text,
-    final: true,
-    ts: Date.now(),
-  })
+// Returns the full text of the line after appending/merging so callers can track
+// the whole (possibly merged) question.
+function appendTranscript(source: TranscriptLine['source'], text: string): string {
+  const now = Date.now()
+  const last = transcript[transcript.length - 1]
+  if (last && last.source === source && now - last.ts < MERGE_WINDOW_MS) {
+    last.text = `${last.text} ${text}`
+    last.ts = now
+    overlay?.webContents.send('transcript:update', [...transcript])
+    return last.text
+  }
+  transcript.push({ id: `${now}-${transcript.length}`, source, text, final: true, ts: now })
   while (transcript.length > TRANSCRIPT_MAX_LINES) transcript.shift()
   overlay?.webContents.send('transcript:update', [...transcript])
+  return text
 }
 
 function getLanguage(): string {
   return readWhisperConfig().language || 'en'
+}
+
+/** Recent text from this speaker, used to prime the STT model (continuity + names). */
+function recentPrompt(source: TranscriptLine['source']): string {
+  for (let i = transcript.length - 1; i >= 0; i--) {
+    if (transcript[i].source === source) return transcript[i].text.slice(-200)
+  }
+  return ''
 }
 
 /**
@@ -129,13 +157,17 @@ async function transcribeUtterance(source: 'them' | 'me', pcm: Int16Array): Prom
         const text = await client.transcribe(wav, {
           language: getLanguage(),
           model: svc.modelFor('stt'),
+          prompt: recentPrompt(source),
         })
         if (text) {
           console.log(`[stt] cloud transcribed ${text.length} chars`)
+          overlay?.webContents.send('stt:warning', '') // cloud STT healthy — clear any stale warning
           return text
         }
       } catch (err) {
-        console.error('[stt] cloud failed, falling back to local:', err instanceof Error ? err.message : err)
+        const msg = err instanceof Error ? err.message : String(err)
+        console.error('[stt] cloud failed, falling back to local:', msg)
+        overlay?.webContents.send('stt:warning', msg) // surface the reason instead of silently garbling
       }
     }
   }
@@ -145,8 +177,6 @@ async function transcribeUtterance(source: 'them' | 'me', pcm: Int16Array): Prom
 // ---- M5 answer engine (auto-answer detected interviewer questions) ----
 let engine: AnswerEngine | null = null
 let lastQuestion = ''
-let pendingThem: string[] = []
-let answerTimer: NodeJS.Timeout | null = null
 
 function getJdText(): string {
   const d = lib()
@@ -160,40 +190,45 @@ function getJdText(): string {
     .join('\n')
 }
 
-/**
- * Debounced auto-answer: buffer recent interviewer utterances; once they stop
- * talking for ~1.2s, evaluate the combined text and, if it's a genuine
- * question, answer it. The debounce lets multi-utterance questions combine
- * and avoids firing mid-sentence.
- */
-function onThemUtterance(text: string): void {
-  pendingThem.push(text)
-  if (pendingThem.length > 5) pendingThem.shift()
-  if (!evaluateUtterance(pendingThem.slice(-3).join(' ')).answer) return
-  if (answerTimer) clearTimeout(answerTimer)
-  answerTimer = setTimeout(() => {
-    answerTimer = null
-    const q = pendingThem.slice(-3).join(' ')
-    pendingThem = []
-    const verdict = evaluateUtterance(q)
-    if (verdict.answer && engine && sessionState === 'live') {
-      lastQuestion = verdict.question
-      void engine.answer(verdict.question, 'auto')
-    }
-  }, 1200)
+// ---- Cue-style transcript handling: segment -> transcribe -> merge ----
+// Each finished utterance is appended as-is; appendTranscript folds consecutive
+// same-speaker fragments (within MERGE_WINDOW_MS) into ONE line, so a question
+// broken by a thinking pause stays whole. There is deliberately no completion
+// gate: cue-interview-copilot does the same and never needs one — merging, not
+// timing, groups the fragments. (The old gate finalized fragments at awkward
+// moments and re-introduced the very breaks merging was meant to remove.)
+function handleUtterance(source: TranscriptLine['source'], text: string): void {
+  const lineText = appendTranscript(source, text)
+  if (source !== 'them') return
+  const words = text.split(' ').filter(Boolean)
+  if (words.length < 3 && !text.includes('?')) {
+    console.log(`[answer] filler skipped :: ${text}`)
+    return
+  }
+  // Manual answering: record the question for the Answer button / Ctrl+Alt+A.
+  // lineText is the full merged line, so the answer sees the whole question.
+  if (engine && sessionState === 'live') {
+    lastQuestion = lineText
+  }
 }
 
 pipeline.on('vad-event', (ev: VadEvent) => {
   if (ev.type !== 'speech_end' || ev.pcm.length === 0) return
   void transcribeUtterance(ev.source, ev.pcm).then((text) => {
     if (!text) return
-    appendTranscript(ev.source, text)
-    if (ev.source === 'them') onThemUtterance(text)
+    handleUtterance(ev.source, text)
   })
 })
 
+/** Answer the most recent finished question (Answer button / Ctrl+Alt+A). */
+function triggerAnswer(): void {
+  if (lastQuestion && engine) void engine.answer(lastQuestion, 'auto')
+}
+
 // ---- M6 session lifecycle (capture + answering gated by session state) ----
 let sessionState: SessionState = 'idle'
+/** Questions answered during the current session (counted once per question). */
+const sessionAnswered = new Set<string>()
 
 function broadcastSession(): void {
   overlay?.webContents.send('session:state', sessionState)
@@ -204,20 +239,27 @@ function clearTranscript(): void {
   overlay?.webContents.send('transcript:update', [])
 }
 
-function stopAnswerDebounce(): void {
-  if (answerTimer) {
-    clearTimeout(answerTimer)
-    answerTimer = null
-  }
-  pendingThem = []
-}
-
-/** Transition the session and gate capture. A new session clears the transcript. */
+/** Transition the session and gate capture. A new session clears the transcript.
+ *  Sessions are recorded for the Call sessions section (start/end + counts). */
 function setSession(next: SessionState, opts: { newSession?: boolean } = {}): SessionState {
   const prev = sessionState
   sessionState = next
-  if (opts.newSession) clearTranscript()
-  if (next !== 'live') stopAnswerDebounce()
+  if (opts.newSession) {
+    clearTranscript()
+    sessionAnswered.clear()
+    try {
+      lib().startSession(lib().getActiveJd()?.title ?? null)
+    } catch (err) {
+      console.warn('[session] could not record start:', err)
+    }
+  }
+  if (next === 'ended' && prev !== 'ended') {
+    try {
+      lib().endLatestSession(transcript.length, sessionAnswered.size)
+    } catch (err) {
+      console.warn('[session] could not record end:', err)
+    }
+  }
   pipeline.setCapturing(next === 'live')
   broadcastSession()
   console.log(`[session] ${prev} -> ${next}`)
@@ -323,6 +365,7 @@ function libList(): LibraryDoc[] {
     chunks: counts.get(row.id) ?? 0,
     ingestedAt: row.ingested_at,
     active: row.active === 1,
+    company: row.company ?? undefined,
   }))
 }
 
@@ -336,7 +379,13 @@ function pushLibProgress(p: LibProgress): void {
   pushToWindows('lib:progress', p)
 }
 
-async function ingestWithProgress(filePath: string, kind: DocKind, replaceDocId?: number): Promise<void> {
+async function ingestWithProgress(
+  filePath: string,
+  kind: DocKind,
+  replaceDocId?: number,
+  company?: string,
+  titleOverride?: string,
+): Promise<void> {
   try {
     const emb = await getEmbedder()
     const result = await ingestFile({
@@ -346,6 +395,8 @@ async function ingestWithProgress(filePath: string, kind: DocKind, replaceDocId?
       filePath,
       kind,
       replaceDocId,
+      company,
+      titleOverride,
       onProgress: pushLibProgress,
     })
     console.log(
@@ -358,6 +409,76 @@ async function ingestWithProgress(filePath: string, kind: DocKind, replaceDocId?
     console.error('[library] ingest failed:', message)
     throw err
   }
+}
+
+/** Workspace modal "Paste text" path. */
+async function ingestTextWithProgress(
+  kind: DocKind,
+  title: string,
+  company: string | undefined,
+  text: string,
+): Promise<void> {
+  try {
+    const emb = await getEmbedder()
+    const result = await ingestText({
+      db: lib(),
+      embedder: emb,
+      libraryDir: libraryDir(),
+      kind,
+      title,
+      company,
+      text,
+      onProgress: pushLibProgress,
+    })
+    console.log(`[library] ingested text ${kind} "${result.title}": ${result.chunks} chunks`)
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    pushLibProgress({ phase: 'error', message })
+    throw err
+  }
+}
+
+/** Workspace modal "Upload file" path: stage the buffer, then the normal file ingest. */
+async function ingestFileBufferWithProgress(
+  kind: DocKind,
+  meta: { title?: string; company?: string },
+  fileName: string,
+  data: ArrayBuffer,
+): Promise<void> {
+  const safe = fileName.replace(/[^A-Za-z0-9._-]+/g, '-').slice(-80) || 'upload'
+  const tmp = path.join(os.tmpdir(), `${Date.now()}-${safe}`)
+  fs.writeFileSync(tmp, Buffer.from(data))
+  try {
+    const baseName = path.basename(fileName, path.extname(fileName))
+    await ingestWithProgress(
+      tmp,
+      kind,
+      undefined,
+      meta.company?.trim() || undefined,
+      meta.title?.trim() || baseName,
+    )
+  } finally {
+    try {
+      fs.unlinkSync(tmp)
+    } catch {
+      /* best effort */
+    }
+  }
+}
+
+/**
+ * Inputs changed (added / removed / re-ingested / role switched), so stored
+ * analysis is stale. The wireframe clears results and shows the ready state —
+ * the user re-runs with "Analyze now" instead of the app auto-analyzing.
+ */
+function invalidateGaps(): void {
+  try {
+    lib().clearAllGaps()
+  } catch {
+    /* db closed during shutdown */
+  }
+  pushToWindows('gap:update', [])
+  pushToWindows('lib:changed')
 }
 
 async function runGapAnalysis(): Promise<void> {
@@ -390,6 +511,9 @@ function buildGapsResult(): GapsResult {
     requirement: g.requirement,
     status: g.status === 'matched' || g.status === 'partial' ? g.status : 'missing',
     bridge: g.bridge ?? undefined,
+    priority: g.priority === 'high' || g.priority === 'medium' || g.priority === 'low' ? g.priority : undefined,
+    frequency: g.frequency ?? undefined,
+    action: g.action ?? undefined,
   }))
   const counts = { matched: 0, partial: 0, missing: 0 }
   for (const it of items) counts[it.status]++
@@ -475,9 +599,12 @@ const HOTKEYS = {
   panic: 'Ctrl+Shift+Space',
   clickThrough: 'Ctrl+Shift+X',
   sessionToggle: 'Ctrl+Alt+P',
+  answer: 'Ctrl+Alt+A',
 } as const
 
 function createOverlay(): BrowserWindow {
+  overlayDocked = false
+  overlayFullBounds = null
   const display = screen.getPrimaryDisplay()
   const wa = display.workArea
   const win = new BrowserWindow({
@@ -540,6 +667,8 @@ function createOverlay(): BrowserWindow {
 
   win.on('closed', () => {
     overlay = null
+    // Back from a meeting: bring the setup window (the launch home) back, unless quitting.
+    if (!appQuitting) openSetupWindow()
   })
   return win
 }
@@ -567,6 +696,29 @@ function setClickThrough(on: boolean): boolean {
   return clickThrough
 }
 
+const DOCK_W = 360
+const DOCK_H = 300
+
+/** Collapse the overlay card to a small dock (session keeps running), or restore it. */
+function setOverlayDocked(docked: boolean): boolean {
+  if (!overlay || overlay.isDestroyed()) return overlayDocked
+  if (docked === overlayDocked) return overlayDocked
+  if (docked) {
+    const b = overlay.getBounds()
+    overlayFullBounds = b
+    overlay.setBounds({ x: b.x + b.width - DOCK_W, y: b.y + b.height - DOCK_H, width: DOCK_W, height: DOCK_H })
+  } else if (overlayFullBounds) {
+    overlay.setBounds(overlayFullBounds)
+    overlayFullBounds = null
+  } else {
+    const wa = screen.getPrimaryDisplay().workArea
+    overlay.setBounds({ x: wa.x + wa.width - 420 - 24, y: wa.y + wa.height - 600 - 24, width: 420, height: 600 })
+  }
+  overlayDocked = docked
+  overlay.webContents.send('overlay:docked', docked)
+  return overlayDocked
+}
+
 function capabilities(): Capabilities {
   return {
     osBuild: OS_BUILD,
@@ -583,7 +735,48 @@ function capabilities(): Capabilities {
   }
 }
 
-app.whenReady().then(() => {
+/**
+ * Dev/debug headless preview: answer one question through the real pipeline
+ * (real CV retrieval + real cloud LLM) and write the result to a temp file.
+ * Triggered by the MN_PREVIEW_QUESTION env var; used to sanity-check answer
+ * quality without driving the UI. Runs in the real app identity so the DPAPI
+ * key decrypts.
+ */
+async function runPreview(question: string): Promise<void> {
+  const outFile = path.join(app.getPath('temp'), 'mn-preview-answer.txt')
+  const out: { bullets: string[] | null } = { bullets: null }
+  try {
+    const embedder = await getEmbedder()
+    const eng = new AnswerEngine({
+      db: lib(),
+      getEmbedder: async () => embedder,
+      providers: providers(),
+      getTranscript: () => [],
+      getJdText,
+      emit: (card) => {
+        if (card.done) out.bullets = card.bullets
+      },
+    })
+    await eng.answer(question, 'auto')
+    const b = out.bullets
+    const body = b && b.length ? b.map((x, i) => `${i + 1}. ${x}`).join('\n') : '(no answer produced — SKIP, empty, or error)'
+    fs.writeFileSync(outFile, `QUESTION: ${question}\n\nANSWER:\n${body}\n`, 'utf8')
+    console.log(`[preview] wrote ${outFile}`)
+  } catch (e) {
+    fs.writeFileSync(
+      outFile,
+      `QUESTION: ${question}\n\nPREVIEW_ERROR: ${e instanceof Error ? e.message : String(e)}\n`,
+      'utf8',
+    )
+  }
+}
+
+app.whenReady().then(async () => {
+  if (PREVIEW_QUESTION) {
+    await runPreview(PREVIEW_QUESTION)
+    app.exit(0)
+    return
+  }
   // M2/M6: prepare the audio pipeline (VAD + sidecar connection) but do NOT
   // capture — capture is gated by the session lifecycle (starts idle).
   void preparePipeline()
@@ -596,6 +789,7 @@ app.whenReady().then(() => {
     getTranscript: () => transcript,
     getJdText,
     emit: (card) => {
+      if (card.done) sessionAnswered.add(card.question)
       overlay?.webContents.send(card.done ? 'answer:done' : 'answer:delta', card)
     },
   })
@@ -603,8 +797,9 @@ app.whenReady().then(() => {
   const okPanic = globalShortcut.register(HOTKEYS.panic, hideOverlay)
   const okClick = globalShortcut.register(HOTKEYS.clickThrough, () => setClickThrough(!clickThrough))
   const okSession = globalShortcut.register(HOTKEYS.sessionToggle, toggleSessionPause)
+  const okAnswer = globalShortcut.register(HOTKEYS.answer, triggerAnswer)
   console.log(
-    `[hotkeys] panic(${HOTKEYS.panic})=${okPanic} clickThrough(${HOTKEYS.clickThrough})=${okClick} sessionToggle(${HOTKEYS.sessionToggle})=${okSession}`,
+    `[hotkeys] panic(${HOTKEYS.panic})=${okPanic} clickThrough(${HOTKEYS.clickThrough})=${okClick} sessionToggle(${HOTKEYS.sessionToggle})=${okSession} answer(${HOTKEYS.answer})=${okAnswer}`,
   )
 
   ipcMain.handle('sys:capabilities', (): Capabilities => capabilities())
@@ -613,6 +808,7 @@ app.whenReady().then(() => {
     pipelineStatus: latestPipelineStatus,
     vadState: latestVadState,
     transcript: [...transcript],
+    overlayDocked,
   }))
   ipcMain.handle('overlay:hide', (): boolean => {
     hideOverlay()
@@ -626,6 +822,7 @@ app.whenReady().then(() => {
     overlay?.setOpacity(Math.min(1, Math.max(0.2, v)))
   })
   ipcMain.handle('overlay:set-clickthrough', (_e, on: boolean): boolean => setClickThrough(on))
+  ipcMain.handle('overlay:set-docked', (_e, docked: boolean): boolean => setOverlayDocked(docked))
 
   // Session lifecycle (M6): capture + answering active only while 'live'.
   ipcMain.handle('session:start', () => setSession('live', { newSession: true }))
@@ -634,9 +831,74 @@ app.whenReady().then(() => {
   ipcMain.handle('session:end', () => setSession('ended'))
   ipcMain.handle('session:get', () => sessionState)
 
+  // Dock: end the session and return to the launch window (close the card).
+  ipcMain.handle('session:end-and-return', () => {
+    setSession('ended')
+    overlayDocked = false
+    overlayFullBounds = null
+    // The overlay's 'closed' handler reopens the launch window.
+    if (overlay && !overlay.isDestroyed()) overlay.close()
+    else openSetupWindow()
+    return true
+  })
+
+  // Call sessions: past-call history and scheduling. DB rows are snake_case;
+  // map them to the camelCase IPC contract the renderer uses.
+  ipcMain.handle('sessions:list', () =>
+    lib().listSessions().map((r) => ({
+      id: r.id,
+      startedAt: r.started_at,
+      endedAt: r.ended_at,
+      jdTitle: r.jd_title,
+      lines: r.lines,
+      answers: r.answers,
+    })),
+  )
+  ipcMain.handle('sessions:remove', (_e, id: number) => {
+    lib().removeSession(id)
+  })
+  ipcMain.handle('schedule:list', () =>
+    lib()
+      .listScheduledCalls()
+      .map((r) => ({
+        id: r.id,
+        title: r.title,
+        jdId: r.jd_id,
+        scheduledAt: r.scheduled_at,
+        note: r.note,
+      })),
+  )
+  ipcMain.handle(
+    'schedule:add',
+    (_e, call: { title: string; jdId: number | null; scheduledAt: number; note?: string }) => {
+      lib().addScheduledCall(call.title, call.jdId ?? null, call.scheduledAt, call.note ?? null)
+    },
+  )
+  ipcMain.handle('schedule:remove', (_e, id: number) => {
+    lib().removeScheduledCall(id)
+  })
+
+  // Scheduled-call reminders: notify while the app runs when a call is due
+  // within the next minute (once per call).
+  setInterval(() => {
+    try {
+      const now = Date.now()
+      for (const c of lib().dueScheduledCalls(now, now + 60_000)) {
+        const when = new Date(c.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        new Notification({
+          title: 'Meeting Notes',
+          body: `“${c.title}” starts at ${when}. Open the card when you are ready.`,
+        }).show()
+        lib().markScheduledNotified(c.id)
+      }
+    } catch {
+      // Reminders are best-effort.
+    }
+  }, 30_000)
+
   // Answer IPC (M5): auto-answer is primary; these refine the last question.
   ipcMain.handle('answer:now', () => {
-    if (lastQuestion && engine) void engine.answer(lastQuestion, 'auto')
+    triggerAnswer()
     return undefined
   })
   ipcMain.handle('answer:shorter', () => {
@@ -673,11 +935,34 @@ app.whenReady().then(() => {
     for (const filePath of res.filePaths) {
       await ingestWithProgress(filePath, kind)
     }
-    void runGapAnalysis()
+    invalidateGaps()
   })
+  // Workspace modal paths: paste text (title required) or an in-app file choice.
+  ipcMain.handle(
+    'lib:add-text',
+    async (_e, kind: DocKind, doc: { title?: string; company?: string; text: string }) => {
+      const title = (doc.title ?? '').trim()
+      if (!title) throw new Error('a title is required for pasted text')
+      await ingestTextWithProgress(kind, title, doc.company?.trim() || undefined, doc.text)
+      invalidateGaps()
+    },
+  )
+  ipcMain.handle(
+    'lib:add-file',
+    async (
+      _e,
+      kind: DocKind,
+      meta: { title?: string; company?: string },
+      fileName: string,
+      data: ArrayBuffer,
+    ) => {
+      await ingestFileBufferWithProgress(kind, meta, fileName, data)
+      invalidateGaps()
+    },
+  )
   ipcMain.handle('lib:remove', (_e, id: number) => {
     lib().removeDocument(id)
-    pushToWindows('lib:changed')
+    invalidateGaps()
   })
   ipcMain.handle('lib:reingest', async (_e, id: number) => {
     const row = lib().getDocument(id)
@@ -686,12 +971,11 @@ app.whenReady().then(() => {
       row.library_path && fs.existsSync(row.library_path) ? row.library_path : row.source_path
     if (!src || !fs.existsSync(src)) throw new Error('source file missing')
     await ingestWithProgress(src, row.kind, row.id)
-    void runGapAnalysis()
+    invalidateGaps()
   })
   ipcMain.handle('lib:set-active-jd', (_e, id: number) => {
     lib().setJdActive(id)
-    pushToWindows('lib:changed')
-    void runGapAnalysis()
+    invalidateGaps()
   })
   ipcMain.handle('gaps:analyze', async () => {
     await runGapAnalysis()
@@ -727,6 +1011,13 @@ app.whenReady().then(() => {
   ipcMain.handle('setup:close', () => {
     setupWin?.close()
   })
+  // Setup window "Start Meeting": settings already save on change; show the
+  // overlay and hide (not destroy) setup so closing the overlay brings it back.
+  ipcMain.handle('start-meeting', () => {
+    showOverlay()
+    setupWin?.hide()
+    return undefined
+  })
 
   // ---- Cloud / API providers (local+api foundation) ----
   ipcMain.handle('providers:list', () => providers().listProviders())
@@ -750,10 +1041,12 @@ app.whenReady().then(() => {
     return next
   })
 
-  showOverlay()
+  // Launch shows only the setup window; the overlay opens via "Start Meeting".
+  openSetupWindow()
+})
 
-  // First run: empty library -> open the setup window so onboarding starts.
-  if (libList().length === 0) openSetupWindow()
+app.on('before-quit', () => {
+  appQuitting = true
 })
 
 app.on('will-quit', () => {

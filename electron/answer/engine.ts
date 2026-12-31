@@ -6,6 +6,7 @@ import type { TranscriptLine } from '../../src/shared/ipc'
 import { retrieveForQuestion } from './retrieve'
 import { loadPromptTemplate, renderPrompt, type PromptInputs } from './prompt'
 import { parseBullets } from './bullets'
+import { classifyAnswerHead } from './detect'
 
 /**
  * M5 answer engine: question -> (cache | retrieve -> prompt -> LLM stream) ->
@@ -34,9 +35,9 @@ export interface AnswerEngineDeps {
 }
 
 const MODE_INSTRUCTION: Record<AnswerMode, string> = {
-  auto: 'Answer the question above as 3-5 cue-card bullets.',
-  shorter: 'Re-answer the question above, but shorter: 3 bullets, max 12 words each.',
-  expand: 'Re-answer the question above with more detail: 5 bullets.',
+  auto: "Answer the question above in the candidate's own voice — natural, conversational, confident, first-person. Reply with exactly SKIP only if it is pure small talk with no actual question about the candidate.",
+  shorter: 'Re-answer the question above, but shorter and punchier.',
+  expand: 'Re-answer the question above with a bit more detail and one concrete example.',
 }
 
 const LOCAL_TIMEOUT_MS = 30_000
@@ -52,6 +53,7 @@ export class AnswerEngine {
     const { db, providers, emit } = this.deps
     const q = (question ?? '').replace(/\s+/g, ' ').trim()
     if (!q) return
+    console.log(`[answer] ${mode} :: ${q.slice(0, 110)}`)
 
     const llm = providers.getCloudSettings().llm
     const model = providers.modelFor('llm') ?? undefined
@@ -63,6 +65,7 @@ export class AnswerEngine {
     if (mode === 'auto') {
       const cached = db.getAnswer(hash)
       if (cached) {
+        console.log('[answer] cache hit')
         emit({ question: q, bullets: cached.bullets, done: true, mode })
         return
       }
@@ -74,10 +77,12 @@ export class AnswerEngine {
       return
     }
 
-    // Show the card immediately (question + caret) while we work.
-    emit({ question: q, bullets: [], done: false, mode })
-
+    // In auto mode the LLM also decides whether this is even a question: it
+    // replies "SKIP" for non-questions. Hold the card back until the head of
+    // the reply proves it is a real answer, so a SKIP never flashes a card.
     let acc = ''
+    let skipped = false
+    let cardShown = false
     try {
       const embedder = await this.deps.getEmbedder()
       const chunks = await retrieveForQuestion({ embedder, db, question: q, k: isLocal ? 3 : 6 })
@@ -102,6 +107,19 @@ export class AnswerEngine {
           { model },
           (delta) => {
             acc += delta
+            if (skipped) return
+            if (cardShown) {
+              emit({ question: q, bullets: parseBullets(acc), done: false, mode })
+              return
+            }
+            const head = classifyAnswerHead(acc)
+            if (head === 'skip') {
+              skipped = true
+              console.log('[answer] SKIP — treated as not a question')
+              return
+            }
+            if (head === 'partial-skip') return // could still become SKIP — wait
+            cardShown = true
             emit({ question: q, bullets: parseBullets(acc), done: false, mode })
           },
           ac.signal,
@@ -110,10 +128,17 @@ export class AnswerEngine {
         clearTimeout(timer)
       }
 
+      if (skipped) return // not a question — no card, nothing cached
       const bullets = parseBullets(acc)
+      if (!bullets.length) {
+        console.log('[answer] empty — no bullets parsed from reply')
+        return
+      }
       emit({ question: q, bullets, done: true, mode })
       if (bullets.length) db.saveAnswer(hash, llm.providerId ?? null, model ?? null, q, bullets)
     } catch (err) {
+      console.error('[answer] failed:', err instanceof Error ? err.message : err)
+      if (skipped) return
       // Timeout / network / abort — surface whatever streamed, else the error.
       const partial = parseBullets(acc)
       if (partial.length) {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert'
-import { evaluateUtterance } from '../electron/answer/detect.ts'
+import { evaluateUtterance, classifyAnswerHead } from '../electron/answer/detect.ts'
 import { parseBullets } from '../electron/answer/bullets.ts'
 
 // ---- question detection (option B) ----
@@ -74,6 +74,28 @@ test('handles empty input', () => {
   const v = evaluateUtterance('   ')
   assert.strictEqual(v.answer, false)
   assert.strictEqual(v.reason, 'empty')
+})
+
+// ---- auto-answer SKIP classification (the LLM decides if it is a question) ----
+
+test('classifyAnswerHead detects a SKIP at the head of the stream', () => {
+  assert.strictEqual(classifyAnswerHead('SKIP'), 'skip')
+  assert.strictEqual(classifyAnswerHead('skip'), 'skip')
+  assert.strictEqual(classifyAnswerHead('  SKIP'), 'skip')
+  assert.strictEqual(classifyAnswerHead('SKIP: small talk'), 'skip')
+})
+
+test('classifyAnswerHead waits on a partial SKIP instead of misfiring', () => {
+  assert.strictEqual(classifyAnswerHead(''), 'partial-skip')
+  assert.strictEqual(classifyAnswerHead('S'), 'partial-skip')
+  assert.strictEqual(classifyAnswerHead('SK'), 'partial-skip')
+  assert.strictEqual(classifyAnswerHead('SKI'), 'partial-skip')
+})
+
+test('classifyAnswerHead passes real answers through', () => {
+  assert.strictEqual(classifyAnswerHead('- Led a payments migration'), 'answer')
+  assert.strictEqual(classifyAnswerHead('Senior engineer with 8 years'), 'answer')
+  assert.strictEqual(classifyAnswerHead("Sky's the limit"), 'answer')
 })
 
 // ---- bullet parsing ----

@@ -11,11 +11,18 @@ const api: RendererApi = {
   showOverlay: () => ipcRenderer.invoke('overlay:show'),
   setOpacity: (v: number) => ipcRenderer.invoke('overlay:set-opacity', v),
   setClickThrough: (on: boolean) => ipcRenderer.invoke('overlay:set-clickthrough', on),
+  setDocked: (docked: boolean) => ipcRenderer.invoke('overlay:set-docked', docked),
   sessionStart: () => ipcRenderer.invoke('session:start'),
   sessionPause: () => ipcRenderer.invoke('session:pause'),
   sessionResume: () => ipcRenderer.invoke('session:resume'),
   sessionEnd: () => ipcRenderer.invoke('session:end'),
   sessionGet: () => ipcRenderer.invoke('session:get'),
+  endSessionAndReturn: () => ipcRenderer.invoke('session:end-and-return'),
+  sessionsList: () => ipcRenderer.invoke('sessions:list'),
+  sessionsRemove: (id) => ipcRenderer.invoke('sessions:remove', id),
+  scheduleList: () => ipcRenderer.invoke('schedule:list'),
+  scheduleAdd: (call) => ipcRenderer.invoke('schedule:add', call),
+  scheduleRemove: (id) => ipcRenderer.invoke('schedule:remove', id),
   answerNow: () => ipcRenderer.invoke('answer:now'),
   answerShorter: () => ipcRenderer.invoke('answer:shorter'),
   answerExpand: () => ipcRenderer.invoke('answer:expand'),
@@ -24,6 +31,8 @@ const api: RendererApi = {
   // M4 library + setup window
   libList: () => ipcRenderer.invoke('lib:list'),
   libAdd: (kind) => ipcRenderer.invoke('lib:add', kind),
+  libAddText: (kind, doc) => ipcRenderer.invoke('lib:add-text', kind, doc),
+  libAddFile: (kind, meta, fileName, data) => ipcRenderer.invoke('lib:add-file', kind, meta, fileName, data),
   libRemove: (id) => ipcRenderer.invoke('lib:remove', id),
   libReingest: (id) => ipcRenderer.invoke('lib:reingest', id),
   libSetActiveJd: (id) => ipcRenderer.invoke('lib:set-active-jd', id),
@@ -42,6 +51,7 @@ const api: RendererApi = {
   cloudSettingsSet: (patch) => ipcRenderer.invoke('cloud-settings:set', patch),
   openSetup: () => ipcRenderer.invoke('setup:open'),
   closeSetup: () => ipcRenderer.invoke('setup:close'),
+  startMeeting: () => ipcRenderer.invoke('start-meeting'),
 }
 
 contextBridge.exposeInMainWorld('api', api)

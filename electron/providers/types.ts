@@ -28,6 +28,8 @@ export interface ChatMessage {
 export interface TranscribeOptions {
   language?: string
   model?: string
+  /** Optional text to prime the model (continuity across segments + domain words). */
+  prompt?: string
 }
 
 export interface EmbedOptions {

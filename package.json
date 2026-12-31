@@ -1,7 +1,7 @@
 {
   "name": "open-ai-caller",
   "productName": "Meeting Notes",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Private interview copilot overlay for Windows",
   "private": true,
   "author": "akinbi7",
@@ -18,7 +18,7 @@
     "_electron:prod": "cmd /c \"set ELECTRON_RUN_AS_NODE=&& set ELECTRON_PATH=&& electron .\"",
     "build": "npm run typecheck && tsc -p tsconfig.electron.json && vite build",
     "build:win": "npm run build && electron-builder --win --x64",
-    "dist": "npm run build && electron-builder --win portable --x64",
+    "dist": "npm run build && electron-builder --win nsis --x64",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "lint": "eslint .",
     "test": "node --test \"tests/**/*.test.mjs\"",
@@ -84,12 +84,6 @@
       "target": [
         {
           "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "portable",
           "arch": [
             "x64"
           ]
