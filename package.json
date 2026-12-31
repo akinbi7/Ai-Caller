@@ -1,7 +1,7 @@
 {
   "name": "open-ai-caller",
   "productName": "Meeting Notes",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Private interview copilot overlay for Windows",
   "private": true,
   "author": "akinbi7",
