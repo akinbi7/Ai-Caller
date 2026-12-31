@@ -172,16 +172,16 @@ function OverlayApp() {
               </span>
             ) : (
               <span className="dock-still" style={{ color: 'var(--text-faint)' }}>
-                {session === 'paused' ? 'Paused' : session === 'ended' ? 'Session ended' : 'Not running'}
+                {session === 'paused' ? 'Paused' : session === 'ended' ? 'Call ended' : 'Not running'}
               </span>
             )}
           </div>
           <div className="dock-lead">
             {session === 'live'
-              ? 'The card is closed but the session keeps running. Answers stay here until you reopen it.'
+              ? 'The card is closed but the call keeps running. Answers stay here until you go back to it.'
               : session === 'paused'
-                ? 'The session is paused. Reopen the card to resume, or end it here.'
-                : 'Reopen the card to review the session, or start a new one.'}
+                ? 'The call is paused. Go back to the card to resume, or end the call here.'
+                : 'The call has ended. Go back to the card to review it.'}
           </div>
           <div className="dock-stats">
             <span className="dock-stat">
@@ -209,22 +209,11 @@ function OverlayApp() {
           )}
           <div className="dock-actions">
             <button type="button" className="btn btn-primary" onClick={() => setDock(false)}>
-              Open card
+              Back to call
             </button>
-            {session === 'live' || session === 'paused' ? (
+            {(session === 'live' || session === 'paused') && (
               <button type="button" className="btn" onClick={() => void window.api.endSessionAndReturn()}>
-                End session
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  setDock(false)
-                  void window.api.sessionStart()
-                }}
-              >
-                New session
+                End call
               </button>
             )}
           </div>

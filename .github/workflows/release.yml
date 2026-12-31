@@ -39,6 +39,11 @@ jobs:
       - name: Fetch embeddings model
         run: npm run fetch:embedder
 
+      # extraResources silently skips missing folders — verify the committed
+      # sidecar so a package without it can never ship again.
+      - name: Verify audio sidecar is present
+        run: if (!(Test-Path 'resources/AudioTap/AudioTap.exe')) { throw 'resources/AudioTap/AudioTap.exe is missing - run scripts/build-sidecar.ps1 and commit it' }
+
       - name: Run tests
         run: npm test
 

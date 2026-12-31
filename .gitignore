@@ -5,6 +5,9 @@ dist-renderer/
 release/
 *.log
 *.exe
+# Exception: the audio sidecar binary is committed — CI packaging needs it
+# (electron-builder silently skips missing extraResources folders).
+!resources/AudioTap/AudioTap.exe
 *.pdb
 .DS_Store
 sidecar/AudioTap/bin/

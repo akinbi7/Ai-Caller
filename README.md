@@ -10,9 +10,10 @@ resume library, skill-gap analysis, roles, and call scheduling — no
 subscription, no account, and nothing leaves your machine unless you explicitly
 connect a cloud API.
 
-> **v0.2.0 is out** — a rebuilt interface, call sessions with scheduling, and a
-> docked overlay. See [What's new](#whats-new-in-020). Grab the installer below,
-> or read [docs/architecture.md](docs/architecture.md) for the design.
+> **v0.2.1 is out** — dock controls renamed ("Back to call" / "End call") and
+> the packaged app now bundles the AudioTap sidecar correctly. See
+> [What's new](#whats-new-in-021). Grab the installer below, or read
+> [docs/architecture.md](docs/architecture.md) for the design.
 
 ## ⬇️ Download for Windows
 
@@ -39,6 +40,16 @@ audio sidecar — is bundled, so it runs **fully offline**, out of the box.
   itself live in one place.
 - **Your models, your machine** — run everything local, or point any task at any
   OpenAI-compatible provider (OpenAI, Groq, OpenRouter, Ollama, LM Studio, …).
+
+## What's new in 0.2.1
+
+- **Dock controls, plain words** — the closed-card dock offers **"Back to
+  call"** (reopen the card) and **"End call"** (end and return to the main
+  window) instead of "Open card" / "New session".
+- **Packaging fix** — the installed app now actually contains the AudioTap
+  audio sidecar. The binary was gitignored, so CI silently packaged without
+  it; it is committed now, and the release workflow fails loudly if it is
+  ever missing again.
 
 ## What's new in 0.2.0
 
@@ -137,8 +148,8 @@ clears everything visible before you share your screen.
 - Windows 10 x64 build 19041+ (Win10 2004+). On older builds the overlay still
   works but screen capture shows a **black rectangle** instead of full exclusion.
 - Node.js 20+ and npm (development)
-- .NET 8 SDK (development, only to rebuild `AudioTap.exe`; built binaries are
-  not committed)
+- .NET 8 SDK (development, only to rebuild `AudioTap.exe` — the prebuilt
+  self-contained binary is committed, and the packaged app needs no .NET)
 
 ## Getting started (development)
 
@@ -150,9 +161,10 @@ npm run fetch:embedder  :: MiniLM embedding model -> resources\models\embeddings
 npm run dev             :: Vite + Electron with hot reload (opens the workspace on first run)
 ```
 
-Building the audio sidecar needs the .NET 8 SDK: `npm run dev` does not build
-it — run `pwsh -File scripts\build-sidecar.ps1` (or `powershell -File
-scripts\build-sidecar.ps1`) once after cloning.
+The audio sidecar (`resources\AudioTap\AudioTap.exe`, self-contained — no .NET
+runtime needed on target machines) is committed. Rebuild it with
+`pwsh -File scripts\build-sidecar.ps1` only after changing the sidecar source
+(needs the .NET 8 SDK).
 
 The Silero VAD model is committed under `resources\models\`. If it is missing,
 restore it with `npm run fetch:silero`. Whisper and embedding binaries are
@@ -240,7 +252,7 @@ electron/          main process: overlay window, hotkeys, IPC, audio pipeline
 src/renderer/      workspace + overlay UI (React, one bundle, ?win=setup)
 src/shared/        typed IPC contract shared by main and renderer
 sidecar/AudioTap/  .NET 8 + NAudio source: loopback + mic capture, format conversion
-resources/         AudioTap.exe (built), Silero VAD model (committed),
+resources/         AudioTap.exe + Silero VAD model (committed),
                    whisper + embedding models (fetched, gitignored)
 scripts/           build, fetch, and verification tooling
 docs/              architecture + milestone notes
