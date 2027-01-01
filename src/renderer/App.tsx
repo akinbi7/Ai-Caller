@@ -181,7 +181,9 @@ function OverlayApp() {
               ? 'The card is closed but the call keeps running. Answers stay here until you go back to it.'
               : session === 'paused'
                 ? 'The call is paused. Go back to the card to resume, or end the call here.'
-                : 'The call has ended. Go back to the card to review it.'}
+                : session === 'ended'
+                  ? 'The call has ended. Go back to the card to review it.'
+                  : 'No call is running. Go back to the card to start one.'}
           </div>
           <div className="dock-stats">
             <span className="dock-stat">
@@ -211,11 +213,9 @@ function OverlayApp() {
             <button type="button" className="btn btn-primary" onClick={() => setDock(false)}>
               Back to call
             </button>
-            {(session === 'live' || session === 'paused') && (
-              <button type="button" className="btn" onClick={() => void window.api.endSessionAndReturn()}>
-                End call
-              </button>
-            )}
+            <button type="button" className="btn" onClick={() => void window.api.endSessionAndReturn()}>
+              End call
+            </button>
           </div>
         </div>
       </div>

@@ -831,9 +831,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('session:end', () => setSession('ended'))
   ipcMain.handle('session:get', () => sessionState)
 
-  // Dock: end the session and return to the launch window (close the card).
+  // Dock: end the session (when one is running) and return to the launch window.
   ipcMain.handle('session:end-and-return', () => {
-    setSession('ended')
+    if (sessionState === 'live' || sessionState === 'paused') setSession('ended')
     overlayDocked = false
     overlayFullBounds = null
     // The overlay's 'closed' handler reopens the launch window.
