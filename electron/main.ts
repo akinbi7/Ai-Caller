@@ -635,46 +635,77 @@ function captureScreenPng(tmp: string): Promise<Buffer> {
   })
 }
 
-async function captureScreenshotDataUrl(): Promise<string> {
+function jpegDataUrlFromPng(pngPath: string): string {
+  const png = fs.readFileSync(pngPath)
+  const jpeg = nativeImage.createFromBuffer(png).toJPEG(90)
+  if (!jpeg.length) throw new Error('screen capture returned an empty image')
+  return `data:image/jpeg;base64,${jpeg.toString('base64')}`
+}
+
+/**
+ * OCR fallback for text-only answer endpoints, via local Python + RapidOCR.
+ * Resolves '' whenever OCR is unavailable (no python, no package, any failure) —
+ * the caller then surfaces guidance instead. Never throws.
+ */
+function ocrScreenshotPng(pngPath: string): Promise<string> {
+  return new Promise((resolve) => {
+    const script = [
+      'import sys',
+      'from rapidocr_onnxruntime import RapidOCR',
+      'ocr = RapidOCR()',
+      'result, _ = ocr(sys.argv[1])',
+      'print("\\n".join(item[1] for item in (result or [])))',
+    ].join('\n')
+    execFile('python', ['-c', script, pngPath], { timeout: 90_000, windowsHide: true }, (err, stdout) => {
+      if (err) return resolve('')
+      resolve((stdout || '').trim())
+    })
+  })
+}
+
+/** Capture + answer flow shared by the hotkey and the overlay button. */
+async function captureAndAnswerScreenshot(): Promise<boolean> {
+  const label = `Screenshot ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+  const failCard = (bullets: string[], image?: string) =>
+    overlay?.webContents.send('answer:done', { question: label, bullets, done: true, mode: 'auto', image })
+  if (!engine) {
+    failCard(['(engine not ready — try again in a moment)'])
+    return false
+  }
   const tmp = path.join(app.getPath('temp'), `mn-shot-${Date.now()}.png`)
+  let dataUrl = ''
   try {
-    const png = await captureScreenPng(tmp)
-    const jpeg = nativeImage.createFromBuffer(png).toJPEG(90)
-    if (!jpeg.length) throw new Error('screen capture returned an empty image')
-    return `data:image/jpeg;base64,${jpeg.toString('base64')}`
+    await captureScreenPng(tmp)
+    dataUrl = jpegDataUrlFromPng(tmp)
+  } catch (err) {
+    console.error('[screenshot] capture failed:', err)
+    failCard([`(screen capture failed — ${err instanceof Error ? err.message : 'unknown error'})`])
+    return false
+  }
+  try {
+    // Vision first; text-only endpoints reject array content, so fall back to
+    // local OCR of the same capture and answer from the extracted text.
+    let err = await engine.answerScreenshot(dataUrl, undefined, label)
+    if (err) {
+      const ocr = await ocrScreenshotPng(tmp)
+      if (ocr.trim()) err = await engine.answerScreenshot(dataUrl, ocr, label)
+    }
+    if (err) {
+      failCard(
+        [
+          `(could not answer the screenshot — ${err})`,
+          'For text-only answer models: pick a vision-capable model in Settings → Answers, or enable the OCR fallback with pip install rapidocr-onnxruntime.',
+        ],
+        dataUrl,
+      )
+    }
+    return !err
   } finally {
     try {
       fs.unlinkSync(tmp)
     } catch {
       /* best effort — never leave a screenshot on disk */
     }
-  }
-}
-
-/** Capture + answer flow shared by the hotkey and the overlay button. */
-async function captureAndAnswerScreenshot(): Promise<boolean> {
-  try {
-    const dataUrl = await captureScreenshotDataUrl()
-    if (engine) {
-      await engine.answerScreenshot(dataUrl)
-    } else {
-      overlay?.webContents.send('answer:done', {
-        question: 'Screenshot',
-        bullets: ['(engine not ready — try again in a moment)'],
-        done: true,
-        mode: 'auto',
-      })
-    }
-    return true
-  } catch (err) {
-    console.error('[screenshot] capture failed:', err)
-    overlay?.webContents.send('answer:done', {
-      question: 'Screenshot',
-      bullets: [`(screen capture failed — ${err instanceof Error ? err.message : 'unknown error'})`],
-      done: true,
-      mode: 'auto',
-    })
-    return false
   }
 }
 

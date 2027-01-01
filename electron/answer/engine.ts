@@ -159,38 +159,50 @@ export class AnswerEngine {
   /**
    * Screenshot answering: the main process captured the screen; send it to the
    * configured LLM (cloud API or local server) and stream cue-card bullets with
-   * the image attached to the card. No retrieval, no cache, no SKIP gating —
-   * the candidate asked for this one explicitly.
+   * the image attached to the card. With `ocrText` supplied the image is NOT sent
+   * (text-only endpoints reject array content) — the OCR transcript goes instead.
+   * Returns null on success, or the error message (nothing emitted) so the caller
+   * can retry with OCR or surface guidance. No retrieval, no cache, no SKIP.
    */
-  async answerScreenshot(imageDataUrl: string): Promise<void> {
+  async answerScreenshot(imageDataUrl: string, ocrText: string | undefined, label: string): Promise<string | null> {
     const { providers, emit } = this.deps
     const llm = providers.getCloudSettings().llm
     const model = providers.modelFor('llm') ?? undefined
     const isLocal = /localhost|127\.0\.0\.1/.test(
       llm.providerId ? providers.getProvider(llm.providerId)?.baseUrl ?? '' : '',
     )
-    const question = `Screenshot ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-    const base = { question, image: imageDataUrl, mode: 'auto' as const }
+    const base = { question: label, image: imageDataUrl, mode: 'auto' as const }
     emit({ ...base, bullets: [], done: false })
 
     const client = providers.clientFor('llm')
     if (!client?.chatStream) {
       emit({ ...base, bullets: ['(no LLM configured — open Settings → Cloud / API)'], done: true })
-      return
+      return null
     }
 
     const system =
       "You are the candidate's live interview copilot. The candidate just captured a screenshot of their screen — usually an assessment or interview question. Look at the image and answer exactly what it shows: solve the task, answer the question, or explain the problem, as directly and correctly as you can. Reply in short cue-card bullets, no preamble. Where a personal answer fits, speak in the candidate's first-person voice; for technical tasks, give the correct answer and the key steps."
-    const messages = [
-      { role: 'system' as const, content: system },
-      {
-        role: 'user' as const,
-        content: [
-          { type: 'text' as const, text: 'Answer what this screenshot shows.' },
-          { type: 'image_url' as const, image_url: { url: imageDataUrl } },
-        ],
-      },
-    ]
+    const messages = ocrText
+      ? [
+          { role: 'system' as const, content: system },
+          {
+            role: 'user' as const,
+            content:
+              'The screenshot could not be sent to this model as an image. Here is the text read from it (OCR), in reading order:\n\n' +
+              ocrText +
+              '\n\nAnswer what the screenshot shows.',
+          },
+        ]
+      : [
+          { role: 'system' as const, content: system },
+          {
+            role: 'user' as const,
+            content: [
+              { type: 'text' as const, text: 'Answer what this screenshot shows.' },
+              { type: 'image_url' as const, image_url: { url: imageDataUrl } },
+            ],
+          },
+        ]
 
     let acc = ''
     try {
@@ -212,24 +224,19 @@ export class AnswerEngine {
       const bullets = parseBullets(acc)
       if (!bullets.length) {
         emit({ ...base, bullets: ['(no answer parsed from the model reply)'], done: true })
-        return
+        return null
       }
       emit({ ...base, bullets, done: true })
+      return null
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'unknown error'
       console.error('[screenshot] failed:', msg)
       const partial = parseBullets(acc)
       if (partial.length) {
         emit({ ...base, bullets: partial, done: true })
-      } else {
-        emit({
-          ...base,
-          bullets: [
-            `(could not answer the screenshot — ${msg}). If your answer model is text-only, switch to a vision-capable one (e.g. gpt-4o or llama3.2-vision) in Settings.`,
-          ],
-          done: true,
-        })
+        return null
       }
+      return msg
     }
   }
 }
