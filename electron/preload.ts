@@ -29,6 +29,9 @@ const api: RendererApi = {
   setAnswerMode: (mode: 'auto' | 'manual') => ipcRenderer.invoke('answer:mode', mode),
   answerDebug: (q: string) => ipcRenderer.invoke('answer:debug', q),
   answerScreenshot: () => ipcRenderer.invoke('answer:screenshot'),
+  snipGetCapture: () => ipcRenderer.invoke('snip:get-capture'),
+  snipSelect: (rect) => ipcRenderer.invoke('snip:select', rect),
+  snipCancel: () => ipcRenderer.invoke('snip:cancel'),
   // M4 library + setup window
   libList: () => ipcRenderer.invoke('lib:list'),
   libAdd: (kind) => ipcRenderer.invoke('lib:add', kind),

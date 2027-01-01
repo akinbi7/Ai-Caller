@@ -8,6 +8,7 @@ import type {
   VadState,
 } from '../shared/ipc'
 import SetupApp from './SetupApp'
+import SnipApp from './SnipApp'
 
 /**
  * Live overlay (dark): two lanes — live transcript left, stacked cue-card answer
@@ -448,6 +449,8 @@ function OverlayApp() {
 
 /** Route by window: the setup window loads the same bundle with ?win=setup. */
 export default function App() {
-  const isSetup = new URLSearchParams(window.location.search).get('win') === 'setup'
-  return isSetup ? <SetupApp /> : <OverlayApp />
+  const win = new URLSearchParams(window.location.search).get('win')
+  if (win === 'setup') return <SetupApp />
+  if (win === 'snip') return <SnipApp />
+  return <OverlayApp />
 }

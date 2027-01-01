@@ -663,50 +663,133 @@ function ocrScreenshotPng(pngPath: string): Promise<string> {
   })
 }
 
-/** Capture + answer flow shared by the hotkey and the overlay button. */
-async function captureAndAnswerScreenshot(): Promise<boolean> {
-  const label = `Screenshot ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-  const failCard = (bullets: string[], image?: string) =>
-    overlay?.webContents.send('answer:done', { question: label, bullets, done: true, mode: 'auto', image })
+/** Shared tail of both capture paths: vision first, OCR fallback, guidance card. */
+async function answerFromCapture(dataUrl: string, pngForOcr: string, label: string): Promise<void> {
+  const failCard = (bullets: string[]) =>
+    overlay?.webContents.send('answer:done', { question: label, bullets, done: true, mode: 'auto', image: dataUrl })
   if (!engine) {
     failCard(['(engine not ready — try again in a moment)'])
-    return false
+    return
   }
-  const tmp = path.join(app.getPath('temp'), `mn-shot-${Date.now()}.png`)
-  let dataUrl = ''
-  try {
-    await captureScreenPng(tmp)
-    dataUrl = jpegDataUrlFromPng(tmp)
-  } catch (err) {
-    console.error('[screenshot] capture failed:', err)
-    failCard([`(screen capture failed — ${err instanceof Error ? err.message : 'unknown error'})`])
-    return false
+  let err = await engine.answerScreenshot(dataUrl, undefined, label)
+  if (err) {
+    const ocr = await ocrScreenshotPng(pngForOcr)
+    if (ocr.trim()) err = await engine.answerScreenshot(dataUrl, ocr, label)
   }
-  try {
-    // Vision first; text-only endpoints reject array content, so fall back to
-    // local OCR of the same capture and answer from the extracted text.
-    let err = await engine.answerScreenshot(dataUrl, undefined, label)
-    if (err) {
-      const ocr = await ocrScreenshotPng(tmp)
-      if (ocr.trim()) err = await engine.answerScreenshot(dataUrl, ocr, label)
-    }
-    if (err) {
-      failCard(
-        [
-          `(could not answer the screenshot — ${err})`,
-          'For text-only answer models: pick a vision-capable model in Settings → Answers, or enable the OCR fallback with pip install rapidocr-onnxruntime.',
-        ],
-        dataUrl,
-      )
-    }
-    return !err
-  } finally {
+  if (err) {
+    failCard([
+      `(could not answer the capture — ${err})`,
+      'For text-only answer models: pick a vision-capable model in Settings → Answers, or enable the OCR fallback with pip install rapidocr-onnxruntime.',
+    ])
+  }
+}
+
+// ---- region snip overlay: freeze, drag a box, answer that crop ----
+let snipWin: BrowserWindow | null = null
+let snipTmpPng = ''
+let snipScale = 1
+
+function cleanupSnipTmp(): void {
+  if (snipTmpPng) {
     try {
-      fs.unlinkSync(tmp)
+      fs.unlinkSync(snipTmpPng)
     } catch {
       /* best effort — never leave a screenshot on disk */
     }
+    snipTmpPng = ''
   }
+}
+
+function closeSnipWin(): void {
+  const win = snipWin
+  snipWin = null
+ if (win && !win.isDestroyed()) win.close()
+}
+
+/**
+ * Capture first, then show the overlay — so the overlay can never contaminate
+ * its own capture, and (being capture-excluded) can never appear on a share.
+ * Mouse-only and non-focusable: the assessment page keeps focus.
+ */
+async function openSnipOverlay(): Promise<void> {
+  if (snipWin && !snipWin.isDestroyed()) return
+  cleanupSnipTmp()
+  const tmp = path.join(app.getPath('temp'), `mn-snip-${Date.now()}.png`)
+  try {
+    await captureScreenPng(tmp)
+  } catch (err) {
+    overlay?.webContents.send('answer:done', {
+      question: 'Screenshot',
+      bullets: [`(screen capture failed — ${err instanceof Error ? err.message : 'unknown error'})`],
+      done: true,
+      mode: 'auto',
+    })
+    return
+  }
+  snipTmpPng = tmp
+  const display = screen.getPrimaryDisplay()
+  snipScale = display.scaleFactor
+  const b = display.bounds
+  snipWin = new BrowserWindow({
+    x: b.x,
+    y: b.y,
+    width: b.width,
+    height: b.height,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    hasShadow: false,
+    skipTaskbar: true,
+    focusable: false,
+    alwaysOnTop: true,
+    type: 'toolbar',
+    backgroundColor: '#00000000',
+    show: false,
+    title: 'Snip',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      devTools: !app.isPackaged,
+    },
+  })
+  snipWin.setAlwaysOnTop(true, 'screen-saver')
+  snipWin.setContentProtection(true)
+  snipWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  snipWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  snipWin.webContents.on('will-navigate', (e) => e.preventDefault())
+  snipWin.on('closed', () => {
+    snipWin = null
+    cleanupSnipTmp()
+  })
+  if (process.env.VITE_DEV_SERVER_URL) {
+    void snipWin.loadURL(`${process.env.VITE_DEV_SERVER_URL}/?win=snip`)
+  } else {
+    void snipWin.loadFile(path.join(__dirname, '..', '..', 'dist-renderer', 'index.html'), { search: 'win=snip' })
+  }
+  snipWin.once('ready-to-show', () => snipWin?.showInactive())
+  snipWin.showInactive()
+}
+
+/** Crop the frozen capture to a selection (DIP rect -> physical pixels). */
+function cropSnipToPng(rect: { x: number; y: number; width: number; height: number }): string | null {
+  if (!snipTmpPng || !fs.existsSync(snipTmpPng)) return null
+  const img = nativeImage.createFromPath(snipTmpPng)
+  const s = snipScale
+  const crop = img.crop({
+    x: Math.max(0, Math.round(rect.x * s)),
+    y: Math.max(0, Math.round(rect.y * s)),
+    width: Math.max(1, Math.round(rect.width * s)),
+    height: Math.max(1, Math.round(rect.height * s)),
+  })
+  const out = path.join(app.getPath('temp'), `mn-snip-crop-${Date.now()}.png`)
+  fs.writeFileSync(out, crop.toPNG())
+  return out
 }
 
 function createOverlay(): BrowserWindow {
@@ -905,7 +988,7 @@ app.whenReady().then(async () => {
   const okClick = globalShortcut.register(HOTKEYS.clickThrough, () => setClickThrough(!clickThrough))
   const okSession = globalShortcut.register(HOTKEYS.sessionToggle, toggleSessionPause)
   const okAnswer = globalShortcut.register(HOTKEYS.answer, triggerAnswer)
-  const okScreenshot = globalShortcut.register(HOTKEYS.screenshot, () => void captureAndAnswerScreenshot())
+  const okScreenshot = globalShortcut.register(HOTKEYS.screenshot, () => void openSnipOverlay())
   console.log(
     `[hotkeys] panic(${HOTKEYS.panic})=${okPanic} clickThrough(${HOTKEYS.clickThrough})=${okClick} sessionToggle(${HOTKEYS.sessionToggle})=${okSession} answer(${HOTKEYS.answer})=${okAnswer} screenshot(${HOTKEYS.screenshot})=${okScreenshot}`,
   )
@@ -1009,7 +1092,36 @@ app.whenReady().then(async () => {
     triggerAnswer()
     return undefined
   })
-  ipcMain.handle('answer:screenshot', () => captureAndAnswerScreenshot())
+  ipcMain.handle('answer:screenshot', () => openSnipOverlay())
+  ipcMain.handle('snip:get-capture', () => {
+    if (!snipTmpPng || !fs.existsSync(snipTmpPng)) throw new Error('no capture available')
+    const d = screen.getPrimaryDisplay()
+    return {
+      dataUrl: jpegDataUrlFromPng(snipTmpPng),
+      width: d.bounds.width,
+      height: d.bounds.height,
+      scaleFactor: d.scaleFactor,
+    }
+  })
+  ipcMain.handle('snip:select', async (_e, rect: { x: number; y: number; width: number; height: number }) => {
+    const png = cropSnipToPng(rect)
+    const label = `Screenshot ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+    closeSnipWin()
+    if (png) {
+      try {
+        await answerFromCapture(jpegDataUrlFromPng(png), png, label)
+      } finally {
+        try {
+          fs.unlinkSync(png)
+        } catch {
+          /* best effort */
+        }
+      }
+    }
+  })
+  ipcMain.handle('snip:cancel', () => {
+    closeSnipWin()
+  })
   ipcMain.handle('answer:shorter', () => {
     if (lastQuestion && engine) void engine.answer(lastQuestion, 'shorter')
     return undefined

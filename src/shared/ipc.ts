@@ -164,6 +164,24 @@ export interface AnswerCard {
   image?: string
 }
 
+/** Frozen full-screen capture handed to the snip overlay. */
+export interface SnipCapture {
+  dataUrl: string
+  /** selection-space size (display bounds in DIPs) */
+  width: number
+  height: number
+  /** display scale: physical png pixels per DIP */
+  scaleFactor: number
+}
+
+/** A dragged selection, in display-bounds (DIP) coordinates. */
+export interface SnipRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 /** One recorded call session (the past-calls list in Call sessions). */
 export interface SessionRecord {
   id: number
@@ -220,8 +238,14 @@ export interface RendererApi {
   setAnswerMode(mode: 'auto' | 'manual'): Promise<void>
   /** Dev/test hook: answer a specific question directly (bypasses audio detection). */
   answerDebug(q: string): Promise<void>
-  /** Capture the full screen and answer what the screenshot shows (vision). */
-  answerScreenshot(): Promise<boolean>
+  /** Open the region snip overlay: freeze the screen, drag a box, answer that crop. */
+  answerScreenshot(): Promise<void>
+  /** Snip overlay: pull the frozen capture (or error when none is pending). */
+  snipGetCapture(): Promise<SnipCapture>
+  /** Snip overlay: answer the dragged region (or the full screen). */
+  snipSelect(rect: SnipRect): Promise<void>
+  /** Snip overlay: dismiss without answering. */
+  snipCancel(): Promise<void>
   /** M4 library + setup window */
   libList(): Promise<LibraryDoc[]>
   /** opens the native file dialog and ingests the chosen files */

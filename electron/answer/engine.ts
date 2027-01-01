@@ -181,7 +181,7 @@ export class AnswerEngine {
     }
 
     const system =
-      "You are the candidate's live interview copilot. The candidate just captured a screenshot of their screen — usually an assessment or interview question. Look at the image and answer exactly what it shows: solve the task, answer the question, or explain the problem, as directly and correctly as you can. Reply in short cue-card bullets, no preamble. Where a personal answer fits, speak in the candidate's first-person voice; for technical tasks, give the correct answer and the key steps."
+      "You are the candidate's live interview copilot. The candidate just captured a screenshot of their screen — usually an assessment or interview question. Look at the image and answer exactly what it shows: solve the task, answer the question, or explain the problem, as directly and correctly as you can. Reply in short cue-card bullets, no preamble. Where a personal answer fits, speak in the candidate's first-person voice; for technical tasks, give the correct answer and the key steps. If the screenshot shows a question with options or choices (multiple choice, true/false, pick-all-that-apply), start by stating the correct option — its letter or label plus its text — then one or two short bullets: why it is correct and why the closest alternative fails. If torn between two options, choose the strongest and say so in one clause."
     const messages = ocrText
       ? [
           { role: 'system' as const, content: system },
