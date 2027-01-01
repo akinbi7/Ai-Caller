@@ -639,6 +639,7 @@ button {
   color: var(--text);
 }
 .role-option-src {
+  display: block;
   font-size: var(--t-xs);
   color: var(--text-faint);
   overflow: hidden;
@@ -725,8 +726,12 @@ button {
   color: var(--text-faint);
 }
 .rail-v {
+  display: block;
   font-size: var(--t-sm);
   color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .rail-list {
   margin: 0;
@@ -790,6 +795,7 @@ button {
   color: var(--success);
 }
 .step-main {
+  flex: 1;
   min-width: 0;
 }
 .step-k {
@@ -799,6 +805,7 @@ button {
   color: var(--text-faint);
 }
 .step-v {
+  display: block;
   font-size: var(--t-sm);
   font-weight: 500;
   color: var(--text);
@@ -1119,6 +1126,7 @@ button {
   gap: var(--s2);
 }
 .doc-meta {
+  display: block;
   font-size: var(--t-xs);
   color: var(--text-faint);
   margin-top: 2px;
