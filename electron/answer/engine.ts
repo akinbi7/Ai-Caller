@@ -181,16 +181,17 @@ export class AnswerEngine {
     }
 
     const system =
-      "You are the candidate's live interview copilot. The candidate just captured a screenshot of their screen — usually an assessment or interview question. Look at the image and answer exactly what it shows: solve the task, answer the question, or explain the problem, as directly and correctly as you can. Reply in short cue-card bullets, no preamble. Where a personal answer fits, speak in the candidate's first-person voice; for technical tasks, give the correct answer and the key steps. If the screenshot shows a question with options or choices (multiple choice, true/false, pick-all-that-apply), start by stating the correct option — its letter or label plus its text — then one or two short bullets: why it is correct and why the closest alternative fails. If torn between two options, choose the strongest and say so in one clause."
+      "You are the candidate's live interview copilot. The candidate just captured a screenshot of their screen — usually an assessment or interview question. Look at the image and answer exactly what it shows: solve the task, answer the question, or explain the problem, as directly and correctly as you can. Reply in short cue-card bullets, no preamble. Where a personal answer fits, speak in the candidate's first-person voice; for technical tasks, give the correct answer and the key steps. If the screenshot shows a question with options or choices (multiple choice, true/false, pick-all-that-apply), your first line must be the correct option — its letter or label plus its text — then one or two short bullets: why it is correct and why the closest alternative fails; if torn between two options, choose the strongest and say so in one clause. Never restate, echo, or reformat the question or its options back to the candidate — they can see them on their screen; answer them, do not repeat them."
     const messages = ocrText
       ? [
           { role: 'system' as const, content: system },
           {
             role: 'user' as const,
             content:
-              'The screenshot could not be sent to this model as an image. Here is the text read from it (OCR), in reading order:\n\n' +
+              'Question text read from the candidate’s screen (OCR, reading order):\n<<<\n' +
               ocrText +
-              '\n\nAnswer what the screenshot shows.',
+              '\n>>>\n' +
+              'Answer that question now. If it offers options, start with the correct option letter and text, then one short bullet why it is correct. Do not repeat the question or the options.',
           },
         ]
       : [
@@ -198,7 +199,10 @@ export class AnswerEngine {
           {
             role: 'user' as const,
             content: [
-              { type: 'text' as const, text: 'Answer what this screenshot shows.' },
+              {
+                type: 'text' as const,
+                text: 'Answer the question or task in this image. If it offers options, start with the correct option letter and text, then one short bullet why. Do not repeat the question or options.',
+              },
               { type: 'image_url' as const, image_url: { url: imageDataUrl } },
             ],
           },
