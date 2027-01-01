@@ -10,10 +10,10 @@ resume library, skill-gap analysis, roles, and call scheduling — no
 subscription, no account, and nothing leaves your machine unless you explicitly
 connect a cloud API.
 
-> **v0.2.4 is out** — screenshot answers work with any answer model (automatic
-> OCR fallback for text-only endpoints). See [What's new](#whats-new-in-024).
-> Grab the installer below, or read [docs/architecture.md](docs/architecture.md)
-> for the design.
+> **v0.2.5 is out** — region snip (drag around the question, answer just that)
+> and verdict-first multiple-choice answers. See
+> [What's new](#whats-new-in-025). Grab the installer below, or read
+> [docs/architecture.md](docs/architecture.md) for the design.
 
 ## ⬇️ Download for Windows
 
@@ -40,6 +40,17 @@ audio sidecar — is bundled, so it runs **fully offline**, out of the box.
   itself live in one place.
 - **Your models, your machine** — run everything local, or point any task at any
   OpenAI-compatible provider (OpenAI, Groq, OpenRouter, Ollama, LM Studio, …).
+
+## What's new in 0.2.5
+
+- **Region snip** — `Ctrl+Alt+S` or the camera button freezes the screen into a
+  capture-excluded, non-focusable overlay; drag a box around the question and
+  only that crop is answered. "Full screen" captures everything in one click;
+  right-click or ✕ cancels. The overlay never appears on a shared screen and
+  the app never moves your mouse.
+- **Verdict-first MCQ answers** — multiple-choice, true/false, and pick-all
+  questions now answer with the correct option (letter + text) on the first
+  line, then why — no echoing the question back.
 
 ## What's new in 0.2.4
 
