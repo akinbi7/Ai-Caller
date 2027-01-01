@@ -22,6 +22,8 @@ export interface AnswerCardUpdate {
   bullets: string[]
   done: boolean
   mode: AnswerMode
+  /** Screenshot cards: a data URL shown on the card. */
+  image?: string
 }
 
 export interface AnswerEngineDeps {
@@ -149,6 +151,83 @@ export class AnswerEngine {
           bullets: [`(answer failed — ${err instanceof Error ? err.message : 'unknown error'})`],
           done: true,
           mode,
+        })
+      }
+    }
+  }
+
+  /**
+   * Screenshot answering: the main process captured the screen; send it to the
+   * configured LLM (cloud API or local server) and stream cue-card bullets with
+   * the image attached to the card. No retrieval, no cache, no SKIP gating —
+   * the candidate asked for this one explicitly.
+   */
+  async answerScreenshot(imageDataUrl: string): Promise<void> {
+    const { providers, emit } = this.deps
+    const llm = providers.getCloudSettings().llm
+    const model = providers.modelFor('llm') ?? undefined
+    const isLocal = /localhost|127\.0\.0\.1/.test(
+      llm.providerId ? providers.getProvider(llm.providerId)?.baseUrl ?? '' : '',
+    )
+    const question = `Screenshot ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+    const base = { question, image: imageDataUrl, mode: 'auto' as const }
+    emit({ ...base, bullets: [], done: false })
+
+    const client = providers.clientFor('llm')
+    if (!client?.chatStream) {
+      emit({ ...base, bullets: ['(no LLM configured — open Settings → Cloud / API)'], done: true })
+      return
+    }
+
+    const system =
+      "You are the candidate's live interview copilot. The candidate just captured a screenshot of their screen — usually an assessment or interview question. Look at the image and answer exactly what it shows: solve the task, answer the question, or explain the problem, as directly and correctly as you can. Reply in short cue-card bullets, no preamble. Where a personal answer fits, speak in the candidate's first-person voice; for technical tasks, give the correct answer and the key steps."
+    const messages = [
+      { role: 'system' as const, content: system },
+      {
+        role: 'user' as const,
+        content: [
+          { type: 'text' as const, text: 'Answer what this screenshot shows.' },
+          { type: 'image_url' as const, image_url: { url: imageDataUrl } },
+        ],
+      },
+    ]
+
+    let acc = ''
+    try {
+      const ac = new AbortController()
+      const timer = setTimeout(() => ac.abort(), isLocal ? LOCAL_TIMEOUT_MS : 25_000)
+      try {
+        await client.chatStream(
+          messages,
+          { model },
+          (delta) => {
+            acc += delta
+            emit({ ...base, bullets: parseBullets(acc), done: false })
+          },
+          ac.signal,
+        )
+      } finally {
+        clearTimeout(timer)
+      }
+      const bullets = parseBullets(acc)
+      if (!bullets.length) {
+        emit({ ...base, bullets: ['(no answer parsed from the model reply)'], done: true })
+        return
+      }
+      emit({ ...base, bullets, done: true })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'unknown error'
+      console.error('[screenshot] failed:', msg)
+      const partial = parseBullets(acc)
+      if (partial.length) {
+        emit({ ...base, bullets: partial, done: true })
+      } else {
+        emit({
+          ...base,
+          bullets: [
+            `(could not answer the screenshot — ${msg}). If your answer model is text-only, switch to a vision-capable one (e.g. gpt-4o or llama3.2-vision) in Settings.`,
+          ],
+          done: true,
         })
       }
     }

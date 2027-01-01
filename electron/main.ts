@@ -1,7 +1,8 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen, Menu, Notification } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen, Menu, Notification, nativeImage } from 'electron'
 import * as os from 'node:os'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { execFile } from 'node:child_process'
 import type {
   Capabilities,
   CloudSettings,
@@ -600,7 +601,82 @@ const HOTKEYS = {
   clickThrough: 'Ctrl+Shift+X',
   sessionToggle: 'Ctrl+Alt+P',
   answer: 'Ctrl+Alt+A',
+  screenshot: 'Ctrl+Alt+S',
 } as const
+
+/**
+ * Whole-screen capture -> temp PNG -> JPEG data URL (temp file always deleted).
+ * The overlay itself is capture-excluded (WDA_EXCLUDEFROMCAPTURE), so it never
+ * appears in its own screenshot.
+ */
+function captureScreenPng(tmp: string): Promise<Buffer> {
+  const script =
+    'Add-Type -AssemblyName System.Drawing; ' +
+    'Add-Type -AssemblyName System.Windows.Forms; ' +
+    '$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; ' +
+    '$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; ' +
+    '$g = [System.Drawing.Graphics]::FromImage($bmp); ' +
+    '$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); ' +
+    `$bmp.Save('${tmp}', [System.Drawing.Imaging.ImageFormat]::Png); ` +
+    '$g.Dispose(); $bmp.Dispose()'
+  return new Promise((resolve, reject) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      (err) => {
+        if (err) return reject(err)
+        try {
+          resolve(fs.readFileSync(tmp))
+        } catch (e) {
+          reject(e)
+        }
+      },
+    )
+  })
+}
+
+async function captureScreenshotDataUrl(): Promise<string> {
+  const tmp = path.join(app.getPath('temp'), `mn-shot-${Date.now()}.png`)
+  try {
+    const png = await captureScreenPng(tmp)
+    const jpeg = nativeImage.createFromBuffer(png).toJPEG(90)
+    if (!jpeg.length) throw new Error('screen capture returned an empty image')
+    return `data:image/jpeg;base64,${jpeg.toString('base64')}`
+  } finally {
+    try {
+      fs.unlinkSync(tmp)
+    } catch {
+      /* best effort — never leave a screenshot on disk */
+    }
+  }
+}
+
+/** Capture + answer flow shared by the hotkey and the overlay button. */
+async function captureAndAnswerScreenshot(): Promise<boolean> {
+  try {
+    const dataUrl = await captureScreenshotDataUrl()
+    if (engine) {
+      await engine.answerScreenshot(dataUrl)
+    } else {
+      overlay?.webContents.send('answer:done', {
+        question: 'Screenshot',
+        bullets: ['(engine not ready — try again in a moment)'],
+        done: true,
+        mode: 'auto',
+      })
+    }
+    return true
+  } catch (err) {
+    console.error('[screenshot] capture failed:', err)
+    overlay?.webContents.send('answer:done', {
+      question: 'Screenshot',
+      bullets: [`(screen capture failed — ${err instanceof Error ? err.message : 'unknown error'})`],
+      done: true,
+      mode: 'auto',
+    })
+    return false
+  }
+}
 
 function createOverlay(): BrowserWindow {
   overlayDocked = false
@@ -798,8 +874,9 @@ app.whenReady().then(async () => {
   const okClick = globalShortcut.register(HOTKEYS.clickThrough, () => setClickThrough(!clickThrough))
   const okSession = globalShortcut.register(HOTKEYS.sessionToggle, toggleSessionPause)
   const okAnswer = globalShortcut.register(HOTKEYS.answer, triggerAnswer)
+  const okScreenshot = globalShortcut.register(HOTKEYS.screenshot, () => void captureAndAnswerScreenshot())
   console.log(
-    `[hotkeys] panic(${HOTKEYS.panic})=${okPanic} clickThrough(${HOTKEYS.clickThrough})=${okClick} sessionToggle(${HOTKEYS.sessionToggle})=${okSession} answer(${HOTKEYS.answer})=${okAnswer}`,
+    `[hotkeys] panic(${HOTKEYS.panic})=${okPanic} clickThrough(${HOTKEYS.clickThrough})=${okClick} sessionToggle(${HOTKEYS.sessionToggle})=${okSession} answer(${HOTKEYS.answer})=${okAnswer} screenshot(${HOTKEYS.screenshot})=${okScreenshot}`,
   )
 
   ipcMain.handle('sys:capabilities', (): Capabilities => capabilities())
@@ -901,6 +978,7 @@ app.whenReady().then(async () => {
     triggerAnswer()
     return undefined
   })
+  ipcMain.handle('answer:screenshot', () => captureAndAnswerScreenshot())
   ipcMain.handle('answer:shorter', () => {
     if (lastQuestion && engine) void engine.answer(lastQuestion, 'shorter')
     return undefined

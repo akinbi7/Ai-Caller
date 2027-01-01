@@ -10,10 +10,10 @@ resume library, skill-gap analysis, roles, and call scheduling — no
 subscription, no account, and nothing leaves your machine unless you explicitly
 connect a cloud API.
 
-> **v0.2.2 is out** — the dock always offers both choices ("Back to call" /
-> "End call"), even when no call is running. See [What's new](#whats-new-in-022).
-> Grab the installer below, or read [docs/architecture.md](docs/architecture.md)
-> for the design.
+> **v0.2.3 is out** — screenshot answers ("capture the screen, the AI answers
+> what it shows") and plain-arrow cursors across the overlay. See
+> [What's new](#whats-new-in-023). Grab the installer below, or read
+> [docs/architecture.md](docs/architecture.md) for the design.
 
 ## ⬇️ Download for Windows
 
@@ -40,6 +40,18 @@ audio sidecar — is bundled, so it runs **fully offline**, out of the box.
   itself live in one place.
 - **Your models, your machine** — run everything local, or point any task at any
   OpenAI-compatible provider (OpenAI, Groq, OpenRouter, Ollama, LM Studio, …).
+
+## What's new in 0.2.3
+
+- **Screenshot answers** — capture the whole screen with `Ctrl+Alt+S` or the
+  camera button on the overlay; the shot appears on its own answer card and the
+  AI answers whatever it shows — assessment questions, code, diagrams, anything
+  on screen. Works with your configured answer routing, cloud **or** local; the
+  answer model needs to be vision-capable (e.g. gpt-4o, llama3.2-vision).
+  Screenshots are ephemeral: sent to your answer model, never stored.
+- **Cursors behave** — overlay and dock buttons keep the plain arrow (no hand
+  cursor), and only the top bar drags the card, so the rest of the overlay acts
+  like a normal window again.
 
 ## What's new in 0.2.2
 

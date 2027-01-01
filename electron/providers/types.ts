@@ -20,9 +20,21 @@ import type {
 
 export type { Capability, CapabilityMode, CloudSettings, ProviderConfig }
 
+/** OpenAI-style multimodal content parts (text, plus image_url data URLs). */
+export interface ChatTextPart {
+  type: 'text'
+  text: string
+}
+export interface ChatImagePart {
+  type: 'image_url'
+  image_url: { url: string }
+}
+export type ChatContentPart = ChatTextPart | ChatImagePart
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
-  content: string
+  /** Plain text, or content parts — vision models accept image_url data URLs. */
+  content: string | ChatContentPart[]
 }
 
 export interface TranscribeOptions {

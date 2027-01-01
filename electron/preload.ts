@@ -28,6 +28,7 @@ const api: RendererApi = {
   answerExpand: () => ipcRenderer.invoke('answer:expand'),
   setAnswerMode: (mode: 'auto' | 'manual') => ipcRenderer.invoke('answer:mode', mode),
   answerDebug: (q: string) => ipcRenderer.invoke('answer:debug', q),
+  answerScreenshot: () => ipcRenderer.invoke('answer:screenshot'),
   // M4 library + setup window
   libList: () => ipcRenderer.invoke('lib:list'),
   libAdd: (kind) => ipcRenderer.invoke('lib:add', kind),

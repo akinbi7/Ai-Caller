@@ -237,6 +237,28 @@ function OverlayApp() {
           <button
             type="button"
             className="ov-topbtn"
+            title="Capture a screenshot and answer what it shows (Ctrl+Alt+S)"
+            aria-label="Capture screenshot and answer"
+            onClick={() => void window.api.answerScreenshot()}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+              <circle cx="12" cy="13" r="4" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="ov-topbtn"
             title={clickThrough ? 'Click-through ON (Ctrl+Shift+X)' : 'Click-through OFF (Ctrl+Shift+X)'}
             style={
               clickThrough
@@ -366,6 +388,7 @@ function OverlayApp() {
                   const latest = i === answers.length - 1
                   return (
                     <div className={`ov-answer ${latest ? 'is-latest' : ''}`} key={a.id || a.question}>
+                      {a.image && <img className="ov-shot" src={a.image} alt="Captured screenshot" />}
                       <div className="ov-answer-head">
                         <span className="ov-answer-tag">{latest ? 'Latest' : `Answer ${i + 1}`}</span>
                         <button
@@ -407,6 +430,9 @@ function OverlayApp() {
           </button>
           <span className="hk">
             <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> Answer
+          </span>
+          <span className="hk">
+            <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd> Shot
           </span>
           <span className="hk">
             <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> Pause

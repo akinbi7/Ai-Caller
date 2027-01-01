@@ -160,6 +160,8 @@ export interface AnswerCard {
   bullets: string[]
   done: boolean
   mode: 'auto' | 'manual' | 'shorter' | 'expand'
+  /** screenshot cards: data URL of the captured screen */
+  image?: string
 }
 
 /** One recorded call session (the past-calls list in Call sessions). */
@@ -218,6 +220,8 @@ export interface RendererApi {
   setAnswerMode(mode: 'auto' | 'manual'): Promise<void>
   /** Dev/test hook: answer a specific question directly (bypasses audio detection). */
   answerDebug(q: string): Promise<void>
+  /** Capture the full screen and answer what the screenshot shows (vision). */
+  answerScreenshot(): Promise<boolean>
   /** M4 library + setup window */
   libList(): Promise<LibraryDoc[]>
   /** opens the native file dialog and ingests the chosen files */

@@ -1441,8 +1441,9 @@ button {
   height: 100%;
   background: var(--bg);
   color: var(--text);
-  -webkit-app-region: drag;
 }
+/* Only the top bar drags the card; the rest keeps the plain arrow cursor and
+   selectable text (like the old grip). */
 .ov button,
 .ov a,
 .ov input,
@@ -1458,6 +1459,7 @@ button {
   padding: var(--s3) var(--s4);
   border-bottom: 1px solid var(--line);
   flex: 0 0 auto;
+  -webkit-app-region: drag;
 }
 .ov-status {
   display: flex;
@@ -1515,7 +1517,7 @@ button {
   color: var(--text);
   font-size: var(--t-xs);
   font-weight: 500;
-  cursor: pointer;
+  cursor: default;
   transition: background 140ms ease, border-color 140ms ease;
 }
 .ov-topbtn:hover {
@@ -1538,7 +1540,7 @@ button {
   background: var(--surface);
   color: var(--text-muted);
   font-size: var(--t-sm);
-  cursor: pointer;
+  cursor: default;
   flex: 0 0 auto;
 }
 .ov-close:hover {
@@ -1644,6 +1646,16 @@ button {
   border-radius: var(--r-md);
   padding: var(--s3) var(--s4);
 }
+.ov-shot {
+  display: block;
+  width: 100%;
+  max-height: 130px;
+  object-fit: cover;
+  object-position: top left;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  margin-bottom: var(--s2);
+}
 .ov-answer.is-latest {
   border-color: var(--accent-line);
 }
@@ -1674,7 +1686,7 @@ button {
   border: none;
   color: var(--text-faint);
   font-size: var(--t-micro);
-  cursor: pointer;
+  cursor: default;
   padding: 2px 4px;
   border-radius: 4px;
 }
@@ -1750,6 +1762,7 @@ button {
 }
 .dock button {
   -webkit-app-region: no-drag;
+  cursor: default;
 }
 .dock-head {
   display: flex;
